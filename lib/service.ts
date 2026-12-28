@@ -1,0 +1,497 @@
+import { z } from "zod";
+import {
+  seed,
+  uid,
+  project,
+  profileSchema,
+  newStore,
+  storeSchema,
+  medicineSchema,
+  duplicate,
+  ruleSchema,
+  roleSchema,
+  ready,
+  publish,
+  validDate,
+  ist,
+  type Store,
+  type Workspace,
+} from "./pharma";
+export type Query = [string, ...(string | number | null)[]];
+export interface Db {
+  all<T>(q: Query): Promise<T[]>;
+  batch(rows: Query[]): Promise<number[]>;
+}
+export type Actor = { id: string; email: string; name: string; admin: boolean };
+export class Failure extends Error {
+  constructor(
+    message: string,
+    public status = 400,
+  ) {
+    super(message);
+  }
+}
+const deny = () => {
+  throw new Failure("Access denied", 403);
+};
+const one = async <T>(db: Db, q: Query) => (await db.all<T>(q))[0];
+const json = (s: unknown) => {
+  let j = JSON.stringify(s);
+  if (new TextEncoder().encode(j).byteLength > 1800000)
+    throw new Failure("Data is too large. Reduce long fields or image size.");
+  return j;
+};
+const now = () => new Date().toISOString();
+const id = z.string().min(1).max(250);
+const inventorySchema = z.array(medicineSchema).max(3000);
+type RecordRow = {
+  id: string;
+  owner: string;
+  rev: number;
+  data: string;
+  role: Store["role"] | null;
+  snapshot: string | null;
+};
+function meta(s: Store) {
+  const { inventory, published, role, revision, ...rest } = s;
+  return json(rest);
+}
+function extras(s: Store, u: Actor, action: string, stamp: string): Query[] {
+  // Bind every secondary write to the winning optimistic update, inside the same transaction.
+  const guard =
+    " WHERE EXISTS (SELECT 1 FROM pc_pharmacies WHERE id=? AND stamp=?)";
+  const queries: Query[] = [];
+  const add = (sql: string, ...v: (string | number)[]) =>
+    queries.push([sql + guard, ...v, s.id, stamp]);
+  const clear = (table: string) =>
+    queries.push([
+      "DELETE FROM " +
+        table +
+        " WHERE store=? AND EXISTS(SELECT 1 FROM pc_pharmacies WHERE id=? AND stamp=?)",
+      s.id,
+      s.id,
+      stamp,
+    ]);
+  if (["inventory", "migrate"].includes(action)) {
+    clear("pc_inventory");
+    if (s.inventory.length)
+      add(
+        "INSERT INTO pc_inventory(store,id,data) SELECT ?,json_extract(value,'$.id'),value FROM json_each(?)",
+        s.id,
+        json(s.inventory),
+      );
+  }
+  if (s.published && ["publish", "migrate"].includes(action))
+    add(
+      "INSERT INTO pc_versions(id,store,data,reviewer,published) SELECT ?,?,?,?,?",
+      s.published.id,
+      s.id,
+      json({ ...s.published, rules: s.rules }),
+      u.id,
+      s.published.date,
+    );
+  if (action === "members") {
+    clear("pc_members");
+    for (const m of s.members)
+      add(
+        "INSERT INTO pc_members(store,email,role) SELECT ?,?,?",
+        s.id,
+        m.email,
+        m.role,
+      );
+  }
+  add(
+    "INSERT INTO pc_audit(id,store,actor,event,created) SELECT ?,?,?,?,?",
+    uid(),
+    s.id,
+    u.id,
+    action,
+    now(),
+  );
+  return queries;
+}
+function insert(s: Store, u: Actor, migrate = false): Query[] {
+  const stamp = uid();
+  return [
+    [
+      "INSERT INTO pc_pharmacies(id,owner,slug,data,rev,stamp,live,active) VALUES(?,?,?,?,1,?,?,?) ON CONFLICT(id) DO NOTHING",
+      s.id,
+      u.id,
+      s.slug,
+      meta(s),
+      stamp,
+      s.published?.id ?? null,
+      +(s.status === "Active"),
+    ],
+    ...extras(s, u, migrate ? "migrate" : "create", stamp),
+  ];
+}
+async function bootstrap(db: Db, u: Actor) {
+  if (await one(db, ["SELECT id FROM pc_accounts WHERE id=?", u.id])) return;
+  const prev = await one<{ data: string }>(db, [
+    "SELECT data FROM workspaces WHERE owner_id=?",
+    u.id,
+  ]);
+  const w: Workspace = prev
+    ? JSON.parse(prev.data)
+    : u.admin
+      ? seed()
+      : { language: "en", stores: [], selected: "" };
+  const rows: Query[] = [
+    [
+      "INSERT INTO pc_accounts(id,lang,selected) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",
+      u.id,
+      w.language,
+      w.selected,
+    ],
+  ];
+  for (const raw of w.stores) {
+    // Older uploads accepted MM/YYYY dates and arbitrary text. Keep the original
+    // workspace intact and quarantine unparseable expiry values as unavailable.
+    for (const m of [...raw.inventory, ...(raw.published?.items || [])]) {
+      if (!m.expiry) continue;
+      const date = m.expiry
+        .trim()
+        .replace(/^(\d{2})\/(\d{4})$/, "$2-$1")
+        .slice(0, 7);
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(date)) m.expiry = date;
+      else {
+        m.quantity = 0;
+        m.expiry = "";
+      }
+    }
+    for (const p of [raw.profile, raw.published?.profile]) {
+      if (
+        p &&
+        !profileSchema.shape.pharmacistPhoto.safeParse(p.pharmacistPhoto)
+          .success
+      )
+        p.pharmacistPhoto = "";
+    }
+    const s = storeSchema.parse(raw);
+    rows.push(...insert(s, u, true));
+  }
+  await db.batch(rows);
+}
+const joins =
+  " FROM pc_pharmacies p LEFT JOIN pc_members m ON m.store=p.id AND m.email=? LEFT JOIN pc_versions v ON v.id=p.live AND v.store=p.id ";
+const columns = "SELECT p.id,p.owner,p.rev,p.data,m.role,v.data AS snapshot";
+async function hydrate(db: Db, row: RecordRow, u: Actor, privileged = false) {
+  const role = row.owner === u.id ? "Owner" : row.role;
+  if (!role && !privileged) deny();
+  const s: Store = {
+    ...JSON.parse(row.data),
+    role: role || "Viewer",
+    revision: row.rev,
+    inventory: [],
+    published: row.snapshot ? JSON.parse(row.snapshot) : null,
+  };
+  if (!privileged)
+    s.inventory = (
+      await db.all<{ data: string }>([
+        "SELECT data FROM pc_inventory WHERE store=? ORDER BY rowid",
+        row.id,
+      ])
+    ).map((r) => JSON.parse(r.data));
+  if (!privileged && role !== "Owner") {
+    s.document = "";
+    s.members = [];
+    s.notes = "";
+    s.payments = [];
+    s.tickets = [];
+  }
+  return s;
+}
+export async function workspace(db: Db, u: Actor) {
+  await bootstrap(db, u);
+  const prefs = await one<{ lang: "en" | "hi"; selected: string }>(db, [
+    "SELECT lang,selected FROM pc_accounts WHERE id=?",
+    u.id,
+  ]);
+  const rows = await db.all<RecordRow>([
+    columns +
+      joins +
+      "WHERE p.owner=? OR m.role IS NOT NULL ORDER BY CASE WHEN p.id='demo-sharma' THEN 0 ELSE 1 END,p.id",
+    u.email,
+    u.id,
+  ]);
+  let stores: Store[] = [];
+  for (const r of rows) stores.push(await hydrate(db, r, u));
+  return {
+    stores,
+    language: prefs.lang,
+    selected: stores.some((s) => s.id === prefs.selected)
+      ? prefs.selected
+      : stores[0]?.id || "",
+  };
+}
+export async function publicPage(db: Db, slug: string) {
+  const row = await one<{ data: string }>(db, [
+    "SELECT v.data FROM pc_pharmacies p JOIN pc_versions v ON p.live=v.id AND v.store=p.id WHERE p.slug=? AND p.active=1",
+    slug,
+  ]);
+  if (!row) return null;
+  const snapshot = JSON.parse(row.data);
+  return project(snapshot, snapshot.rules.days, snapshot.rules.prices);
+}
+export async function change(db: Db, u: Actor, raw: unknown) {
+  const b = z
+    .object({
+      action: id,
+      store: z.string().max(250).optional(),
+      rev: z.number().int().optional(),
+      value: z.unknown(),
+    })
+    .parse(raw);
+  const { value, action } = b;
+  if (action === "language") {
+    await db.batch([
+      [
+        "UPDATE pc_accounts SET lang=? WHERE id=?",
+        z.enum(["en", "hi"]).parse(value),
+        u.id,
+      ],
+    ]);
+    return;
+  }
+  if (action === "create") {
+    const s = newStore(profileSchema.parse(value));
+    const count = await one<{ n: number }>(db, [
+      "SELECT count(*) AS n FROM pc_pharmacies WHERE owner=?",
+      u.id,
+    ]);
+    if (Number(count.n) >= 50) throw new Failure("Store limit reached");
+    await db.batch([
+      ...insert(s, u),
+      ["UPDATE pc_accounts SET selected=? WHERE id=?", s.id, u.id],
+    ]);
+    return;
+  }
+  const row = await one<RecordRow>(db, [
+    columns + joins + "WHERE p.id=?",
+    u.email,
+    id.parse(b.store),
+  ]);
+  if (!row) throw new Failure("Store not found", 404);
+  const privileged = [
+    "rules",
+    "payment",
+    "resolve",
+    "approve",
+    "moderate",
+  ].includes(action);
+  if (privileged && !u.admin) deny();
+  const s = await hydrate(db, row, u, privileged);
+  if (action === "select") {
+    await db.batch([
+      ["UPDATE pc_accounts SET selected=? WHERE id=?", s.id, u.id],
+    ]);
+    return;
+  }
+  if (b.rev !== row.rev)
+    throw new Failure("Store changed. Reload before saving.", 409);
+  if (!privileged && s.role !== "Owner") {
+    if (
+      !(
+        (action === "inventory" &&
+          (s.role === "Staff" || s.role === "Publisher")) ||
+        (action === "publish" && s.role === "Publisher")
+      )
+    )
+      deny();
+    // Do not erase fields withheld from the staff workspace.
+    Object.assign(s, JSON.parse(row.data), {
+      role: row.role,
+      revision: row.rev,
+    });
+  }
+  const stamp = uid();
+  const more: Query[] = [];
+  switch (action) {
+    case "profile":
+      s.profile = profileSchema.parse(value);
+      break;
+    case "inventory":
+      s.inventory = inventorySchema.parse(value);
+      if (duplicate(s.inventory))
+        throw new Failure(
+          "Duplicate medicine or batch. Edit the existing entry.",
+        );
+      break;
+    case "publish":
+      if (
+        value !== true ||
+        s.status !== "Active" ||
+        duplicate(s.inventory) ||
+        ready(s).length
+      )
+        throw new Failure(
+          "Confirm the review and complete the store, licence, pharmacist and stock checklist.",
+        );
+      Object.assign(s, publish(s));
+      break;
+    case "members":
+      s.members = z
+        .array(
+          z.object({
+            email: z.string().trim().email().max(254).toLowerCase(),
+            role: roleSchema,
+          }),
+        )
+        .max(20)
+        .parse(value);
+      if (
+        s.members.some((m) => m.email === u.email) ||
+        new Set(s.members.map((m) => m.email)).size !== s.members.length
+      )
+        throw new Failure("Choose a different email for each staff member.");
+      break;
+    case "document": {
+      const doc = z
+        .object({
+          name: id,
+          content: z
+            .string()
+            .max(700000)
+            .regex(
+              /^data:(?:application\/pdf;base64,JVBERi0|image\/png;base64,iVBORw0KGgo|image\/jpeg;base64,\/9j\/)[A-Za-z0-9+/]+=*$/,
+            ),
+        })
+        .parse(value);
+      s.document = doc.name;
+      more.push([
+        "INSERT INTO pc_documents(store,content) SELECT ?,? WHERE EXISTS(SELECT 1 FROM pc_pharmacies WHERE id=? AND stamp=?) ON CONFLICT(store) DO UPDATE SET content=excluded.content",
+        s.id,
+        doc.content,
+        s.id,
+        stamp,
+      ]);
+      break;
+    }
+    case "status":
+    case "moderate":
+      if (!privileged && s.notes === "Platform suspension") deny();
+      s.status = z.enum(["Active", "Paused"]).parse(value);
+      if (privileged)
+        s.notes = s.status === "Paused" ? "Platform suspension" : "";
+      break;
+    case "qr":
+      if (!s.published || s.status !== "Active")
+        throw new Failure("Publish first");
+      s.qr = true;
+      break;
+    case "rules":
+      s.rules = ruleSchema.parse(value);
+      if (!validDate(s.rules.date) || s.rules.date > ist())
+        throw new Failure("Enter a valid effective date on or before today.");
+      break;
+    case "request":
+      s.requested = storeSchema.shape.plan.parse(value);
+      break;
+    case "approve":
+      if (!s.requested) throw new Failure("No pending request");
+      s.plan = storeSchema.shape.plan.parse(s.requested);
+      s.requested = "";
+      break;
+    case "payment": {
+      const payment = z
+        .object({ ref: id, amount: z.number().positive().max(1e7) })
+        .parse(value);
+      if (s.payments.some((p) => p.ref === payment.ref))
+        throw new Failure("Duplicate reference");
+      s.payments.unshift({ ...payment, date: now() });
+      break;
+    }
+    case "support":
+      s.tickets.unshift({
+        id: uid(),
+        text: z.string().trim().min(4).max(700).parse(value),
+        closed: false,
+      });
+      break;
+    case "resolve":
+      s.tickets = s.tickets.map((t) =>
+        t.id === value ? { ...t, closed: true } : t,
+      );
+      break;
+    default:
+      throw new Failure("Unsupported action");
+  }
+  const counts = await db.batch([
+    [
+      "UPDATE pc_pharmacies SET data=?,rev=rev+1,stamp=?,live=?,active=? WHERE id=? AND rev=?",
+      meta(s),
+      stamp,
+      s.published?.id ?? null,
+      +(s.status === "Active"),
+      s.id,
+      row.rev,
+    ],
+    ...extras(s, u, action, stamp),
+    ...more,
+  ]);
+  if (!counts[0])
+    throw new Failure("Store changed. Reload before saving.", 409);
+}
+export async function readExtra(db: Db, u: Actor, path: string[]) {
+  if (path[0] === "platform") {
+    if (!u.admin) deny();
+    return (
+      await db.all<{ data: string; rev: number }>([
+        "SELECT data,rev FROM pc_pharmacies ORDER BY slug",
+      ])
+    ).map((r) => {
+      const { id, profile, status, plan, tickets, requested, rules, slug } =
+        JSON.parse(r.data) as Store;
+      return {
+        id,
+        slug,
+        name: profile.name,
+        type: profile.type,
+        status,
+        plan,
+        tickets,
+        requested,
+        rules,
+        rev: r.rev,
+      };
+    });
+  }
+  const [, store, version] = path;
+  if (
+    !store ||
+    !(await one(db, [
+      "SELECT id FROM pc_pharmacies WHERE owner=? AND id=?",
+      u.id,
+      store,
+    ]))
+  )
+    deny();
+  if (path[0] === "document")
+    return (
+      await one<{ content: string }>(db, [
+        "SELECT content FROM pc_documents WHERE store=?",
+        store,
+      ])
+    )?.content;
+  if (path[0] === "audit")
+    return db.all([
+      "SELECT event,created FROM pc_audit WHERE store=? ORDER BY created DESC LIMIT 100",
+      store,
+    ]);
+  if (path[0] === "versions") {
+    if (version)
+      return (
+        await one<{ data: string }>(db, [
+          "SELECT data FROM pc_versions WHERE store=? AND id=?",
+          store,
+          version,
+        ])
+      )?.data;
+    return db.all([
+      "SELECT id,published FROM pc_versions WHERE store=? ORDER BY published DESC",
+      store,
+    ]);
+  }
+  throw new Failure("Unknown endpoint", 404);
+}

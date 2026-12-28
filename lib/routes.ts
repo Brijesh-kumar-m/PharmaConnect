@@ -1,0 +1,85 @@
+import {
+  type Actor,
+  type Db,
+  workspace,
+  change,
+  publicPage,
+  readExtra,
+  Failure,
+} from "./service";
+import { ZodError } from "zod";
+const json = (body: unknown, status = 200) =>
+  Response.json(body, {
+    status,
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+export async function handle(req: Request, db: Db, u: Actor | null) {
+  try {
+    const url = new URL(req.url),
+      path = url.pathname.split("/").slice(2);
+    if (
+      req.method === "GET" &&
+      path[0] === "public" &&
+      path[1] &&
+      path[2] === "stock"
+    ) {
+      const page = await publicPage(db, path[1]);
+      return page ? json(page) : json({ error: "Unavailable" }, 404);
+    }
+    if (!u) return json({ error: "Sign in required" }, 401);
+    if (req.method === "POST" && path[0] === "workspace") {
+      const origin = req.headers.get("origin");
+      if (
+        (origin && origin !== url.origin) ||
+        req.headers.get("sec-fetch-site") === "cross-site"
+      )
+        return json({ error: "Invalid origin" }, 403);
+      if (req.headers.get("content-type")?.split(";")[0] !== "application/json")
+        return json({ error: "JSON required" }, 415);
+      const text = await req.text();
+      if (text.length > 2000000) return json({ error: "Too large" }, 413);
+      const minute = Math.floor(Date.now() / 60000);
+      const [row] = await db.all<{ hits: number }>([
+        "INSERT INTO pc_limits(id,hits,minute) VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN pc_limits.minute=excluded.minute THEN pc_limits.hits+1 ELSE 1 END,minute=excluded.minute RETURNING hits",
+        u.id,
+        minute,
+      ]);
+      if (row.hits > 50) return json({ error: "Try again in a minute" }, 429);
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        return json({ error: "Invalid JSON" }, 400);
+      }
+      await change(db, u, data);
+    } else if (req.method !== "GET")
+      return json({ error: "Method not allowed" }, 405);
+    if (path[0] === "workspace")
+      return json({
+        workspace: await workspace(db, u),
+        user: u.name,
+        admin: u.admin,
+      });
+    const result = await readExtra(db, u, path);
+    return result === undefined
+      ? json({ error: "Not found" }, 404)
+      : json({ result });
+  } catch (e) {
+    if (e instanceof Failure) return json({ error: e.message }, e.status);
+    if (e instanceof ZodError)
+      return json(
+        {
+          error:
+            "Check " +
+            e.issues[0].path.join(" • ") +
+            " — " +
+            e.issues[0].message,
+        },
+        400,
+      );
+    return json({ error: "Database unavailable. Please reload." }, 503);
+  }
+}

@@ -1,0 +1,70 @@
+import postgres from "postgres";
+import { createClient } from "@supabase/supabase-js";
+import { cookies } from "next/headers";
+import type { Db, Query } from "./service";
+import { pg } from "../production/sql";
+
+export const baseDomain = process.env.BASE_DOMAIN || "";
+export const cookieName = "pc_auth";
+export function authentication() {
+  return createClient(
+    process.env.SUPABASE_URL!,
+    process.env.SUPABASE_PUBLISHABLE_KEY!,
+    {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    },
+  );
+}
+export async function identify() {
+  const token = (await cookies()).get(cookieName)?.value;
+  if (!token) return null;
+  const {
+    data: { user },
+    error,
+  } = await authentication().auth.getUser(token);
+  if (error || !user?.email || !user.email_confirmed_at) return null;
+  return {
+    id: user.id,
+    email: user.email.toLowerCase(),
+    name: user.email.split("@")[0],
+    admin: user.id === process.env.ADMIN_USER_ID,
+  };
+}
+let pool: ReturnType<typeof postgres> | undefined;
+function connect() {
+  if (!process.env.DATABASE_URL) throw Error("Configure DATABASE_URL");
+  return (pool ??= postgres(process.env.DATABASE_URL, {
+    prepare: false,
+    max: 4,
+    idle_timeout: 10,
+    connect_timeout: 8,
+    ssl:
+      process.env.NODE_ENV === "production"
+        ? { rejectUnauthorized: true }
+        : undefined,
+  }));
+}
+export function database(): Db {
+  const run = async (rows: Query[]) =>
+    connect().begin(async (tx) => {
+      await tx.unsafe("SET LOCAL search_path TO pharma, pg_catalog");
+      const results = [];
+      for (const q of rows) {
+        const { sql, params } = pg(q);
+        results.push(await tx.unsafe(sql, params));
+      }
+      return results;
+    });
+  return {
+    async all<T>(q: Query) {
+      return (await run([q]))[0] as unknown as T[];
+    },
+    async batch(rows) {
+      return (await run(rows)).map((r) => r.count);
+    },
+  };
+}
