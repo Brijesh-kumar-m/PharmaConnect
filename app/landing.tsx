@@ -1,174 +1,269 @@
 "use client";
 import { useState } from "react";
 import {
-  Plus,
+  ArrowRight,
+  Building2,
+  Check,
   Languages,
-  MonitorSmartphone,
-  FileSpreadsheet,
+  Plus,
   QrCode,
-  ClipboardCheck,
   Store,
+  Table2,
+  PanelsTopLeft,
 } from "lucide-react";
 import { signIn } from "../lib/config";
-import Shopfront from "./shopfront";
-const plans = [
-  ["Pilot", "₹0", "Explore the workspace", "डेमो आज़माएँ"],
-  ["Basic", "₹199", "Website, QR and stock list", "वेबसाइट, QR और स्टॉक"],
-  ["Professional", "₹399", "Staff roles and support", "टीम और सहायता"],
-  ["Hospital", "₹999", "Hospital price disclosures", "अस्पताल की मूल्य सूची"],
-];
+import DesignPicker, { example, Miniature } from "./design-picker";
+import type { Kind } from "../lib/designs";
+
 export function Landing({
   local,
   demoOnly,
+  library = false,
 }: {
-  local: () => void;
+  local?: () => void;
   demoOnly: boolean;
+  library?: boolean;
 }) {
   const [hi, set] = useState(false);
+  const [kind, setKind] = useState<Kind>("Retail");
   const t = (en: string, h: string) => (hi ? h : en);
+  const page = example(kind);
+  const picker = (
+    <div className="pc-kinds">
+      <button
+        type="button"
+        aria-pressed={kind === "Retail"}
+        onClick={() => setKind("Retail")}
+      >
+        <Store size={16} />
+        {t("Medical store", "मेडिकल स्टोर")}
+      </button>
+      <button
+        type="button"
+        aria-pressed={kind === "Hospital"}
+        onClick={() => setKind("Hospital")}
+      >
+        <Building2 size={16} />
+        {t("Hospital", "अस्पताल")}
+      </button>
+    </div>
+  );
+  const gallery = (
+    <section className="wrap pc-gallery" id="templates">
+      <div className="pc-gallery-header">
+        <div>
+          <span className="pc-kicker">
+            {t("Website collection", "वेबसाइट संग्रह")}
+          </span>
+          <h2>{t("Choose your template", "अपना टेम्पलेट चुनें")}</h2>
+        </div>
+        {picker}
+      </div>
+      <DesignPicker key={kind} page={page} hi={hi} />
+      <p className="pc-gallery-note">
+        {t(
+          "Previews use illustrative content. Your website shows only the information you publish.",
+          "प्रीव्यू में उदाहरण हैं। वेबसाइट पर केवल आपकी प्रकाशित जानकारी दिखेगी।",
+        )}
+      </p>
+    </section>
+  );
   return (
     <main className="shop landing" lang={hi ? "hi" : "en"}>
       <header className="wrap shop-nav">
-        <div className="shop-logo">
+        <a className="shop-logo" href="/">
           <span>
             <Plus strokeWidth={5} />
           </span>
           PharmaConnect
-        </div>
+        </a>
         <nav>
-          <a href="#features">{t("How it works", "कैसे काम करता है")}</a>
-          <a href="#pricing">{t("Pricing", "प्लान")}</a>
+          <a href="#templates">{t("Templates", "टेम्पलेट")}</a>
+          <a href="/#features">{t("How it works", "कैसे काम करता है")}</a>
+          <a href="/#plans">{t("Plans", "प्लान")}</a>
         </nav>
-        <button className="locale" onClick={() => set(!hi)}>
-          <Languages size={18} />
+        <button type="button" className="locale" onClick={() => set(!hi)}>
+          <Languages size={17} />
           {hi ? "English" : "हिंदी"}
         </button>
-        {demoOnly ? (
+        {demoOnly && local ? (
           <button className="shop-cta" onClick={local}>
             {t("Open demo", "डेमो खोलें")}
           </button>
         ) : (
-          <a className="shop-cta" href={signIn}>
-            {t("Sign in", "लॉग इन")}
+          <a className="shop-cta" href={demoOnly ? "/demo" : signIn}>
+            {demoOnly ? t("Open demo", "डेमो खोलें") : t("Sign in", "लॉग इन")}{" "}
+            <ArrowRight size={16} />
           </a>
         )}
       </header>
-      <div className="shop-hero">
-        <div className="wrap shop-flex">
-          <section>
-            <div className="eyeline">
-              <Store size={17} />
-              {t("Retail & hospital pharmacies", "मेडिकल स्टोर और अस्पताल")}
+      {!library && (
+        <div className="pc-cover">
+          <div className="wrap pc-lead">
+            <section>
+              <span className="pc-kicker">
+                <span />
+                {t("Retail & hospital pharmacies", "मेडिकल स्टोर और अस्पताल")}
+              </span>
+              <h1>
+                {hi ? (
+                  "आपकी फ़ार्मेसी, अब ऑनलाइन।"
+                ) : (
+                  <>
+                    Your pharmacy,
+                    <br />
+                    <em>online.</em>
+                  </>
+                )}
+              </h1>
+              <p>
+                {t(
+                  "Share your medicine list, hours and directions on one website. Update stock from your dashboard and keep the same QR code.",
+                  "एक ही वेबसाइट पर दवाओं की सूची, समय और पता दें। डैशबोर्ड से स्टॉक अपडेट करें और वही QR कोड रखें।",
+                )}
+              </p>
+              <div className="shop-actions">
+                {demoOnly ? (
+                  <>
+                    <a href="/store/sample-pharmacy" className="shop-cta">
+                      {t("View sample store", "डेमो स्टोर देखें")}
+                    </a>
+                    <button className="shop-cta alt" onClick={local}>
+                      {t("Try dashboard", "डैशबोर्ड देखें")}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <a className="shop-cta" href="/login">
+                      {t("Open workspace", "डैशबोर्ड खोलें")}{" "}
+                      <ArrowRight size={17} />
+                    </a>
+                    <a className="shop-cta alt" href="#templates">
+                      {t("Browse templates", "टेम्पलेट देखें")}
+                    </a>
+                  </>
+                )}
+              </div>
+              <small className="pc-mode">
+                {demoOnly
+                  ? t(
+                      "Use fictional details only. Edits stay in this browser.",
+                      "केवल काल्पनिक जानकारी डालें। बदलाव इसी ब्राउज़र में रहते हैं।",
+                    )
+                  : t(
+                      "Personal testing · Authorized account only",
+                      "निजी परीक्षण · सिर्फ़ अधिकृत अकाउंट",
+                    )}
+              </small>
+            </section>
+            <div className="pc-showcase">
+              <div className="pc-browser">
+                <div className="pc-dots">
+                  <i />
+                  <i />
+                  <i />
+                  <span>
+                    {kind === "Retail" ? "Grove" : "Atrium"} ·{" "}
+                    {t("Website preview", "वेबसाइट प्रीव्यू")}
+                  </span>
+                </div>
+                <Miniature page={page} design={page.profile.design} hi={hi} />
+              </div>
+              {picker}
             </div>
-            <h1>{t("Your pharmacy, online.", "आपकी फ़ार्मेसी, अब ऑनलाइन।")}</h1>
-            <p>
-              {t(
-                "Give customers one place to check medicine availability, store hours and directions before they visit.",
-                "ग्राहक आने से पहले दवा का स्टॉक, दुकान का समय और रास्ता एक ही जगह देख सकें।",
-              )}
-            </p>
-            <div className="shop-actions">
-              <a href="/store/sample-pharmacy" className="shop-cta">
-                <Store size={18} />
-                {t("View sample store", "डेमो स्टोर देखें")}
-              </a>
-              {demoOnly ? (
-                <button className="shop-cta alt" onClick={local}>
-                  <MonitorSmartphone size={18} />
-                  {t("Try dashboard", "डैशबोर्ड देखें")}
-                </button>
-              ) : (
-                <a className="shop-cta alt" href={signIn}>
-                  {t("Register pharmacy", "फ़ार्मेसी पंजीकरण")}
-                </a>
-              )}
+          </div>
+        </div>
+      )}
+      {gallery}
+      {!library && (
+        <>
+          <section className="pc-benefits" id="features">
+            <div className="wrap pc-intro">
+              <span className="pc-kicker">
+                {t("From draft to counter", "ड्राफ्ट से काउंटर तक")}
+              </span>
+              <h2>{t("One link for every visit", "हर बार वही लिंक")}</h2>
+              <div className="pc-cols">
+                {(
+                  [
+                    [
+                      Table2,
+                      t("Add your stock", "स्टॉक जोड़ें"),
+                      t(
+                        "Enter items individually or import a spreadsheet. Review quantities and expiry dates.",
+                        "दवाइयाँ भरें या शीट अपलोड करें। मात्रा और एक्सपायरी जाँचें।",
+                      ),
+                    ],
+                    [
+                      PanelsTopLeft,
+                      t("Preview and publish", "देखें और प्रकाशित करें"),
+                      t(
+                        "Pick a template and confirm what customers can see in English and Hindi.",
+                        "टेम्पलेट चुनें और ग्राहक को दिखने वाली जानकारी की पुष्टि करें।",
+                      ),
+                    ],
+                    [
+                      QrCode,
+                      t("Display a QR code", "QR कोड लगाएँ"),
+                      t(
+                        "Print your counter sign once. Your link stays the same as you publish changes.",
+                        "काउंटर पर QR एक बार लगाएँ। स्टॉक बदलने पर भी लिंक वही रहेगा।",
+                      ),
+                    ],
+                  ] as const
+                ).map(([Icon, title, text]) => (
+                  <article key={title}>
+                    <span>
+                      <Icon />
+                    </span>
+                    <h3>{title}</h3>
+                    <p>{text}</p>
+                  </article>
+                ))}
+              </div>
             </div>
           </section>
-          <Shopfront name="Sharma Medical Store" />
-        </div>
-      </div>
-      <section className="wrap pc-intro" id="features">
-        <h2>
-          {t("From stock list to shop counter", "स्टॉक लिस्ट से दुकान के काउंटर तक")}
-        </h2>
-        <div className="pc-cols">
-          {(
-            [
-              [
-                FileSpreadsheet,
-                t("Add medicines", "दवाइयाँ जोड़ें"),
-                t(
-                  "Type an entry or map columns from an Excel or CSV file. Check errors before saving.",
-                  "दवाइयाँ भरें या Excel और CSV से सूची अपलोड करें। सेव करने से पहले गलतियाँ जाँचें।",
-                ),
-              ],
-              [
-                ClipboardCheck,
-                t("Review and publish", "जाँचकर प्रकाशित करें"),
-                t(
-                  "Preview the store page and confirm your stock. Your edits stay in draft until you publish.",
-                  "स्टोर का पेज देखें और स्टॉक की पुष्टि करें। प्रकाशित होने तक बदलाव ड्राफ्ट में रहते हैं।",
-                ),
-              ],
-              [
-                QrCode,
-                t("Share your QR code", "QR कोड साझा करें"),
-                t(
-                  "Print a counter sign. Customers can scan it and search your published list without an account.",
-                  "काउंटर के लिए पोस्टर प्रिंट करें। ग्राहक बिना लॉग इन किए दवा खोज सकते हैं।",
-                ),
-              ],
-            ] as const
-          ).map(([Icon, title, note]) => (
-            <article key={title}>
-              <span>
-                <Icon size={23} />
-              </span>
-              <h3>{title}</h3>
-              <p>{note}</p>
-            </article>
-          ))}
-        </div>
-        <div className="pc-demo">
-          <div>
-            <h3>{t("Explore with sample data", "उदाहरण डेटा से सीखें")}</h3>
+          <section id="plans" className="wrap pc-plans">
+            <h2>{t("Basic and Professional", "Basic और Professional")}</h2>
             <p>
               {t(
-                "Demo edits stay in this browser. Use fictional details only. No real accounts, payments or messages.",
-                "बदलाव इसी ब्राउज़र में रहते हैं। केवल काल्पनिक जानकारी डालें। असली अकाउंट, भुगतान और संदेश बंद हैं।",
+                "No charges during personal testing. Professional access requires approval for each pharmacy.",
+                "निजी परीक्षण मुफ़्त है। Professional की मंज़ूरी हर फ़ार्मेसी के लिए अलग है।",
               )}
             </p>
-          </div>
-          <button className="shop-cta" onClick={local}>
-            <MonitorSmartphone size={18} />
-            {t("Try demo dashboard", "डेमो डैशबोर्ड")}
-          </button>
-        </div>
-      </section>
-      <section id="pricing" className="wrap pc-plans">
-        <h2>{t("Proposed monthly plans", "प्रस्तावित मासिक प्लान")}</h2>
-        <p>
-          {t(
-            "Pilot pricing for feedback. No payment is taken here.",
-            "डेमो के लिए अनुमानित दरें। यहाँ भुगतान नहीं लिया जाता।",
-          )}
-        </p>
-        <div>
-          {plans.map(([name, price, en, h]) => (
-            <article key={name}>
-              <b>{name}</b>
-              <span>{t(en, h)}</span>
-              <strong>{price}</strong>
-            </article>
-          ))}
-        </div>
-      </section>
+            <div>
+              {[
+                [
+                  "Basic",
+                  t(
+                    "Two designs, stock search and QR",
+                    "दो डिज़ाइन, स्टॉक खोज और QR",
+                  ),
+                ],
+                [
+                  "Professional",
+                  t(
+                    "All four designs for your pharmacy type",
+                    "आपकी फ़ार्मेसी के सभी चार डिज़ाइन",
+                  ),
+                ],
+              ].map(([title, note]) => (
+                <article key={title}>
+                  <Check size={17} />
+                  <b>{title}</b>
+                  <span>{note}</span>
+                </article>
+              ))}
+            </div>
+          </section>
+        </>
+      )}
       <footer className="wrap">
         <b>PharmaConnect</b>
         <p>
           {t(
-            "Information service only. No medicine orders or government certification.",
-            "सिर्फ जानकारी के लिए। दवाइयों के ऑर्डर या सरकारी प्रमाणन की सेवा नहीं है।",
+            "Information only. No online ordering or government certification.",
+            "सिर्फ़ जानकारी के लिए। ऑनलाइन ऑर्डर या सरकारी प्रमाणन की सेवा नहीं है।",
           )}
         </p>
       </footer>

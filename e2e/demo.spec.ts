@@ -156,3 +156,66 @@ test("shared dashboard link restores this browser's selection and allows a clean
   await btn(p, "Exit demo").click();
   await expect(btn(p, "Try dashboard")).toBeVisible();
 });
+
+test("gallery previews all retail and hospital designs on both screen sizes", async ({
+  page: p,
+}) => {
+  await p.goto("/templates");
+  const dialog = p.getByRole("dialog");
+  for (const kind of ["Retail", "Hospital"]) {
+    if (kind === "Hospital") await btn(p, kind).click();
+    await expect(p.locator(".pc-card")).toHaveCount(4);
+    await expect(p.locator(".pc-card .pro")).toHaveCount(2);
+    for (const id of kind === "Retail"
+      ? ["local", "quick", "grove", "orbit"]
+      : ["reception", "register", "atrium", "pulse"]) {
+      const card = p.locator(`.pc-card:has([data-design="${id}"])`);
+      await card.locator(".pc-thumb").click();
+      await expect(dialog.locator(".shop")).toHaveAttribute("data-design", id);
+      await dialog.getByLabel("Search medicines").fill("ORS");
+      await expect(dialog.locator(".catalogue li")).toHaveCount(1);
+      await dialog.getByText("हिंदी", { exact: true }).click();
+      await expect(dialog.getByLabel("दवा खोजें")).toBeVisible();
+      await fits(p);
+      expect(
+        await dialog
+          .locator(".shop")
+          .evaluate((x) => x.scrollWidth - x.clientWidth),
+      ).toBeLessThanOrEqual(1);
+      await dialog.getByRole("button", { name: "Close preview" }).click();
+    }
+  }
+});
+test("owners choose an available design, save, publish and preview premium without applying it on Basic", async ({
+  page: p,
+}) => {
+  await start(p);
+  await section(p, "My website");
+  await btn(p, "Use template · Grove").click();
+  await btn(p, "Save draft").click();
+  await expect(p.getByText(/Template saved/)).toBeVisible();
+  await btn(p, "Publish website").click();
+  await p.locator(".confirm input").check();
+  await btn(p, "Publish snapshot").click();
+  await expect(
+    p.getByText("Website and stock published", { exact: true }),
+  ).toBeVisible();
+  const popup = p.waitForEvent("popup");
+  await p.getByRole("link", { name: "Open website" }).click();
+  const w = await popup;
+  await expect(w.locator(".shop")).toHaveAttribute("data-design", "grove");
+  await w.close();
+  if (await btn(p, "Open menu").isVisible()) await btn(p, "Open menu").click();
+  await p.getByLabel("Switch pharmacy").selectOption("demo-o2");
+  await expect(p.getByText("Store switched")).toBeVisible();
+  await section(p, "My website");
+  await btn(p, "Preview Atrium").click();
+  await expect(p.getByRole("dialog").locator(".shop")).toHaveAttribute(
+    "data-design",
+    "atrium",
+  );
+  await btn(p, "View Professional").click();
+  await expect(p.getByText("Basic plan", { exact: true })).toBeVisible();
+  await section(p, "My website");
+  await expect(btn(p, "Selected · Reception")).toBeDisabled();
+});

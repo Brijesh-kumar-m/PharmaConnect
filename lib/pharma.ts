@@ -1,3 +1,4 @@
+import { designIds, displayDesign, professional } from "./designs.ts";
 import { z } from "zod";
 const short = z.string().trim().max(250);
 const money = z.number().finite().nonnegative().max(10000000);
@@ -39,6 +40,7 @@ export const profileSchema = z.object({
   hours: short,
   accent: z.enum(["teal", "blue", "purple"]),
   tagline: short,
+  design: z.enum(designIds).optional(),
 });
 export const snapshotSchema = z.object({
   id: short,
@@ -82,6 +84,7 @@ export const storeSchema = z.object({
     .max(100),
   status: z.enum(["Active", "Paused"]),
   plan: z.enum(["Pilot", "Basic", "Professional", "Hospital"]),
+  planUntil: z.string().datetime().optional(),
   notes: z.string().max(1000),
   revision: z.number().int().default(0),
   role: z.enum(["Owner", "Viewer", "Staff", "Publisher"]).default("Owner"),
@@ -172,7 +175,7 @@ export const newStore = (p: Profile): Store =>
     published: null,
     history: [],
     status: "Active",
-    plan: "Pilot",
+    plan: "Basic",
     notes: "",
   });
 export const ist = (now = Date.now()) =>
@@ -288,7 +291,14 @@ export function publish(s: Store): Store {
       id: uid(),
       date,
       items: s.inventory.map((m) => ({ ...m })),
-      profile: { ...s.profile },
+      profile: {
+        ...s.profile,
+        design: displayDesign(
+          s.profile.type,
+          s.profile.design,
+          professional(s),
+        ),
+      },
     },
     history: [
       {
@@ -335,6 +345,7 @@ export function seed(): Workspace {
     id: "demo-sharma",
     slug: "sharma-medical-demo",
     plan: "Professional",
+    planUntil: new Date(Date.now() + 30 * 86400000).toISOString(),
     inventory: sample.map(
       ([name, strength, form, quantity, mrp, ptr, ptc], i) => ({
         ...emptyMedicine,
@@ -368,7 +379,7 @@ export function seed(): Workspace {
     }),
     id: "demo-o2",
     slug: "o2-hospital-demo",
-    plan: "Hospital" as const,
+    plan: "Basic" as const,
   };
   return { stores: [first, second], selected: first.id, language: "en" };
 }
@@ -459,6 +470,7 @@ export function project(
   snapshot: NonNullable<Store["published"]>,
   period = 7,
   prices = true,
+  pro = false,
 ) {
   const { date, profile: p, items } = snapshot;
   const {
@@ -480,6 +492,7 @@ export function project(
     period,
     profile: {
       name,
+      design: displayDesign(type, p.design, pro),
       logo: p.logo || "",
       type,
       city,

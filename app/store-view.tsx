@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   MapPin,
   Clock3,
@@ -29,17 +29,21 @@ import {
   formatDate,
   reviewDays,
 } from "../lib/pharma";
+import { GardenArt, HospitalArt } from "./design-art";
+import { Hospital, ArrowUpRight, ArrowDown, Activity } from "lucide-react";
 import Shopfront from "./shopfront";
 export default function StoreView({
   snapshot,
   slug,
   embedded = false,
+  hindi = false,
 }: {
   snapshot: PublicPage;
   slug: string;
   embedded?: boolean;
+  hindi?: boolean;
 }) {
-  const [hi, lang] = useState(false),
+  const [hi, lang] = useState(hindi),
     [term, search] = useState(""),
     [only, filter] = useState(false),
     [form, select] = useState(""),
@@ -48,6 +52,15 @@ export default function StoreView({
   const { profile: p, items, date, period } = snapshot,
     list = findStock(items, term, only, form),
     demo = ["sharma-medical-demo", "o2-hospital-demo"].includes(slug);
+  const design = p.design,
+    hospital = p.type === "Hospital";
+  const prefix = useId();
+  const stockId = embedded ? prefix + "-stock" : "stock";
+  const detailsId = embedded ? prefix + "-details" : "details";
+  const inlineSearch = ["quick", "orbit", "pulse"].includes(design);
+  const detailTitle = hospital
+    ? t("Pharmacy desk", "फ़ार्मेसी काउंटर")
+    : t("Store details", "स्टोर की जानकारी");
   const address = p.address || p.city;
   const forms = [...new Set(items.map((m) => m.form).filter(Boolean))].sort();
   const directions =
@@ -60,18 +73,46 @@ export default function StoreView({
     filter(false);
     more(12);
   };
-  const long = reviewDays(date, period) <= 0;
+  const searchBox = (
+    <div className="shop-search">
+      <Search size={22} />
+      <input
+        aria-label={t("Search medicines", "दवा खोजें")}
+        placeholder={t(
+          "Medicine, brand or strength",
+          "दवा, ब्रांड या मात्रा खोजें",
+        )}
+        value={term}
+        onChange={(e) => {
+          search(e.target.value);
+          more(12);
+        }}
+      />
+      {term && (
+        <button
+          onClick={() => search("")}
+          aria-label={t("Clear search", "खोज हटाएँ")}
+        >
+          <X size={20} />
+        </button>
+      )}
+    </div>
+  );
+  const long = !embedded && reviewDays(date, period) <= 0;
   const tagline =
     !p.tagline ||
     /^Your neighbourhood pharmacy\.?$/.test(p.tagline) ||
     (demo && p.tagline === "Trusted care, closer to home")
-      ? t("Your neighbourhood pharmacy.", "आपके पड़ोस की फ़ार्मेसी।")
+      ? hospital
+        ? t("Hospital pharmacy", "अस्पताल फ़ार्मेसी")
+        : t("Your neighbourhood pharmacy.", "आपके पड़ोस की फ़ार्मेसी।")
       : p.tagline;
   return (
     <div
       className={"shop " + (embedded ? "in-preview" : "")}
       lang={hi ? "hi" : "en"}
       data-accent={p.accent}
+      data-design={design}
     >
       <header className="shop-nav wrap">
         <div className="shop-logo">
@@ -79,14 +120,18 @@ export default function StoreView({
             <img src={p.logo} alt="" />
           ) : (
             <span>
-              <Plus strokeWidth={5} size={29} />
+              {hospital ? (
+                <Hospital size={24} />
+              ) : (
+                <Plus strokeWidth={5} size={29} />
+              )}
             </span>
           )}
           <b>{p.name}</b>
         </div>
         <nav>
-          <a href="#stock">{t("Medicines", "दवाइयाँ")}</a>
-          <a href="#details">{t("Store details", "स्टोर की जानकारी")}</a>
+          <a href={"#" + stockId}>{t("Medicines", "दवाइयाँ")}</a>
+          <a href={"#" + detailsId}>{detailTitle}</a>
         </nav>
         <button type="button" className="locale" onClick={() => lang(!hi)}>
           <Languages size={18} />
@@ -107,40 +152,135 @@ export default function StoreView({
         <div className="wrap shop-flex">
           <section>
             <div className="eyeline">
-              <MapPin size={16} strokeWidth={2.5} />
+              {design === "pulse" ? (
+                <Activity size={19} />
+              ) : (
+                <MapPin size={16} strokeWidth={2.5} />
+              )}
               {p.city || p.type + " pharmacy"}
               {demo && <span> · {t("Sample store", "डेमो स्टोर")}</span>}
             </div>
             <h1>{tagline}</h1>
-            <p>
-              {t(
-                "Check medicine availability before you visit.",
-                "आने से पहले दवा की उपलब्धता जाँचें।",
-              )}
-            </p>
-            <div className="shop-actions">
-              <a href="#stock" className="shop-cta">
-                <Search size={18} />
-                {t("Find medicine", "दवा खोजें")}
-              </a>
+            {design !== "register" && (
+              <p>
+                {hospital
+                  ? t(
+                      "Check the pharmacy list before visiting the counter.",
+                      "काउंटर पर आने से पहले दवाओं की सूची देखें।",
+                    )
+                  : t(
+                      "Check medicine availability before you visit.",
+                      "आने से पहले दवा की उपलब्धता जाँचें।",
+                    )}
+              </p>
+            )}
+            {inlineSearch ? (
+              searchBox
+            ) : (
+              <div className="shop-actions">
+                <a href={"#" + stockId} className="shop-cta">
+                  {design === "register" ? (
+                    <ArrowDown size={18} />
+                  ) : (
+                    <Search size={18} />
+                  )}
+                  {t("Find medicine", "दवा खोजें")}
+                </a>
+                {address && (
+                  <a
+                    className="shop-cta alt"
+                    href={directions}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <MapPinned size={18} />
+                    {t("Get directions", "रास्ता देखें")}
+                  </a>
+                )}
+              </div>
+            )}
+            {design === "pulse" && forms.length > 0 && (
+              <div className="pc-categories">
+                {forms.slice(0, 5).map((f) => (
+                  <button
+                    key={f}
+                    aria-pressed={f === form}
+                    onClick={() => {
+                      select(f === form ? "" : f);
+                      more(12);
+                    }}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+          {design === "local" && <Shopfront name={p.name} />}
+          {design === "grove" && <GardenArt />}
+          {design === "atrium" && <HospitalArt />}
+          {design === "reception" && (
+            <div className="desk-card">
+              <div>
+                <Clock3 />
+                <div>
+                  <small>{t("Counter hours", "काउंटर का समय")}</small>
+                  {p.hours || "—"}
+                </div>
+              </div>
               {address && (
-                <a
-                  className="shop-cta alt"
-                  href={directions}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <MapPinned size={18} />
-                  {t("Get directions", "रास्ता देखें")}
+                <a href={directions} rel="noreferrer" target="_blank">
+                  <MapPin />
+                  <div>
+                    <small>{t("Find the desk", "काउंटर का पता")}</small>
+                    {address}
+                  </div>
+                  <ArrowUpRight size={20} />
                 </a>
               )}
             </div>
-          </section>
-          <Shopfront name={p.name} />
+          )}
+          {design === "orbit" && (
+            <div className="orbit-count">
+              <span>
+                {items.filter((m) => m.available).length}
+                <small>{t("in stock", "उपलब्ध")}</small>
+              </span>
+              <p>
+                {t("of", "कुल")} {items.length}{" "}
+                {t("listed items", "सूचीबद्ध दवाएँ")}
+              </p>
+            </div>
+          )}
+          {design === "register" && (
+            <strong className="register-date">
+              <Clock3 size={17} />
+              {p.hours}
+            </strong>
+          )}
         </div>
       </div>
+      {["quick", "grove", "atrium", "pulse"].includes(design) && (
+        <div className="wayfinding">
+          <div className="wrap">
+            {p.hours && (
+              <span>
+                <Clock3 size={17} />
+                {p.hours}
+              </span>
+            )}
+            {address && (
+              <a href={directions} rel="noreferrer" target="_blank">
+                <MapPin size={17} />
+                {address}
+                <ArrowUpRight size={17} />
+              </a>
+            )}
+          </div>
+        </div>
+      )}
       <div className="shop-grid wrap">
-        <section id="stock">
+        <section id={stockId}>
           <div className="shop-heading">
             <h2>{t("Medicine availability", "दवाओं की उपलब्धता")}</h2>
             <span>
@@ -158,29 +298,7 @@ export default function StoreView({
               )}
             </p>
           )}
-          <div className="shop-search">
-            <Search size={22} />
-            <input
-              aria-label={t("Search medicines", "दवा खोजें")}
-              placeholder={t(
-                "Medicine, brand or strength",
-                "दवा, ब्रांड या मात्रा खोजें",
-              )}
-              value={term}
-              onChange={(e) => {
-                search(e.target.value);
-                more(12);
-              }}
-            />
-            {term && (
-              <button
-                onClick={() => search("")}
-                aria-label={t("Clear search", "खोज हटाएँ")}
-              >
-                <X size={20} />
-              </button>
-            )}
-          </div>
+          {!inlineSearch && searchBox}
           <div className="shop-tools">
             <label>
               <ListFilter size={16} />
@@ -298,9 +416,9 @@ export default function StoreView({
             )}
           </p>
         </section>
-        <aside id="details">
+        <aside id={detailsId}>
           <section>
-            <h2>{t("Store details", "स्टोर की जानकारी")}</h2>
+            <h2>{detailTitle}</h2>
             {address && (
               <div className="detail">
                 <MapPin />
@@ -341,7 +459,9 @@ export default function StoreView({
                 <UserRound />
               )}
               <div>
-                <small>{t("Registered pharmacist", "पंजीकृत फ़ार्मासिस्ट")}</small>
+                <small>
+                  {t("Registered pharmacist", "पंजीकृत फ़ार्मासिस्ट")}
+                </small>
                 {p.pharmacist || "—"}
                 <small>{p.registration}</small>
               </div>

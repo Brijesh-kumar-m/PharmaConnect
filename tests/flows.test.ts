@@ -73,6 +73,14 @@ beforeEach(async () => {
       }
     },
   };
+  await db.batch([
+    [
+      "INSERT INTO workspaces VALUES(?,?,1,?)",
+      u.id,
+      JSON.stringify(seed()),
+      "test",
+    ],
+  ]);
   await fresh();
 });
 afterEach(() => sql.close());
@@ -235,7 +243,7 @@ it("keeps review due until a real review", () => {
   );
 });
 it("records plans, payments, support, and audit", async () => {
-  await action("request", "Hospital");
+  await action("request", "Professional");
   await fresh();
   await action("approve", true);
   await fresh();
@@ -247,7 +255,7 @@ it("records plans, payments, support, and audit", async () => {
   await fresh();
   expect(s.payments).toHaveLength(1);
   expect(s.tickets[0].closed).toBe(true);
-  expect(s.plan).toBe("Hospital");
+  expect(s.plan).toBe("Professional");
   expect(await readExtra(db, u, ["audit", s.id])).toHaveLength(6);
 });
 it("routes configured subdomains only", () => {
@@ -475,4 +483,123 @@ it("serves tenant-scoped REST workflows with explicit review and revision checks
   expect(
     (await api("pharmacies", "POST", { profile: s.profile }, other)).status,
   ).toBe(200);
+});
+
+import {
+  professional,
+  designList,
+  designs,
+  displayDesign,
+} from "../lib/designs";
+
+it("gives brand new people, including admins, empty workspaces and Basic by default", async () => {
+  const freshAdmin = { ...other, admin: true };
+  expect((await workspace(db, freshAdmin)).stores).toEqual([]);
+  await action(
+    "create",
+    { ...emptyProfile, name: "Independent Pharmacy", plan: "Professional" },
+    freshAdmin,
+  );
+  const [shop] = (await workspace(db, freshAdmin)).stores;
+  expect(shop.plan).toBe("Basic");
+  expect(shop.published).toBeNull();
+  expect(shop.inventory).toEqual([]);
+});
+it.each(["Retail", "Hospital"] as const)(
+  "enforces two Basic choices and two Professional designs on %s",
+  async (type) => {
+    const ids = designList(type);
+    expect(ids).toHaveLength(4);
+    const basic = ids.filter((i) => !designs[i][2]),
+      premium = ids.filter((i) => designs[i][2]);
+    expect([basic.length, premium.length]).toEqual([2, 2]);
+    const profile = { ...emptyProfile, type, name: "Test pharmacy" };
+    for (const design of premium)
+      await expect(
+        action("create", { ...profile, design }, other),
+      ).rejects.toMatchObject({ status: 403 });
+    await action("create", { ...profile, design: basic[1] }, other);
+    const shop = (await workspace(db, other)).stores[0];
+    const save = (design: string) =>
+      action("profile", { ...shop.profile, design }, other, shop);
+    await expect(save(premium[0])).rejects.toMatchObject({ status: 403 });
+    await expect(
+      save(designList(type === "Hospital" ? "Retail" : "Hospital")[0]),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(save("theme-from-body")).rejects.toThrow();
+    await action("request", "Professional", other, shop);
+    const pending = (await workspace(db, other)).stores[0];
+    expect(professional(pending)).toBe(false);
+    await expect(action("approve", true, other, pending)).rejects.toMatchObject(
+      { status: 403 },
+    );
+    await action("approve", true, u, pending);
+    for (const id of premium) {
+      const updated = (await workspace(db, other)).stores[0];
+      expect(professional(updated)).toBe(true);
+      await action(
+        "profile",
+        { ...updated.profile, design: id },
+        other,
+        updated,
+      );
+    }
+    expect((await workspace(db, other)).stores[0].profile.design).toBe(
+      premium[1],
+    );
+  },
+);
+it("applies approved layouts at publication, preserves drafts on stock updates and downgrades without changing links", async () => {
+  await action("profile", { ...s.profile, design: "grove" });
+  await fresh();
+  expect((await publicPage(db, s.slug))!.profile.design).toBe("local");
+  await action("publish", true);
+  await fresh();
+  expect((await publicPage(db, s.slug))!.profile.design).toBe("grove");
+  await action("profile", { ...s.profile, design: "orbit" });
+  await fresh();
+  await action("stock", true);
+  await fresh();
+  expect((await publicPage(db, s.slug))!.profile.design).toBe("grove");
+  await action("request", "Basic");
+  await fresh();
+  await action("approve", true);
+  await fresh();
+  expect((await publicPage(db, s.slug))!.profile.design).toBe("local");
+  expect(s.profile.design).toBe("local");
+  await expect(
+    action("profile", { ...s.profile, design: "orbit" }),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(JSON.stringify(await publicPage(db, s.slug))).not.toMatch(
+    /"plan|requested|payments|planUntil/,
+  );
+});
+it("checks expiration at read time, renews only with approval and handles old records", async () => {
+  await action("profile", { ...s.profile, design: "orbit" });
+  await fresh();
+  await action("publish", true);
+  await fresh();
+  const old = JSON.parse(
+    (
+      sql.prepare("select data from pc_pharmacies where id=?").get(s.id) as {
+        data: string;
+      }
+    ).data,
+  );
+  old.planUntil = "2000-01-01T00:00:00.000Z";
+  sql
+    .prepare("update pc_pharmacies set data=? where id=?")
+    .run(JSON.stringify(old), s.id);
+  expect((await publicPage(db, s.slug))!.profile.design).toBe("local");
+  await fresh();
+  await action("request", "Professional");
+  await fresh();
+  await expect(action("approve", false)).rejects.toThrow();
+  await action("approve", true);
+  await fresh();
+  expect(professional(s)).toBe(true);
+  expect(professional(s, Date.parse(s.planUntil!))).toBe(false);
+  expect(displayDesign("Hospital", undefined, false)).toBe("reception");
+  expect(professional({ plan: "Professional" })).toBe(false);
+  expect(professional({ plan: "Basic", planUntil: s.planUntil })).toBe(false);
 });

@@ -78,6 +78,14 @@ import {
 } from "../lib/pharma";
 import { privatePilot, signOut } from "../lib/config";
 import { qrPNG, qrSVG } from "../lib/qr";
+import DesignPicker from "./design-picker";
+import {
+  available,
+  displayDesign,
+  fallback,
+  professional,
+  subscriptionDays,
+} from "../lib/designs";
 import StoreView from "./store-view";
 type Tab =
   | "overview"
@@ -328,12 +336,19 @@ export default function WorkspaceApp({
   const s = ws?.stores.find((x) => x.id === ws.selected) || ws?.stores[0];
   useEffect(() => {
     if (s) {
-      setDraft({ ...s.profile });
+      setDraft({
+        ...s.profile,
+        design: displayDesign(
+          s.profile.type,
+          s.profile.design,
+          professional(s),
+        ),
+      });
       dirty(false);
       setQuery("");
       setFilter("all");
     }
-  }, [s?.id, tab]);
+  }, [s?.id, tab, s?.planUntil]);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => setNotice(""), 4500);
@@ -401,6 +416,8 @@ export default function WorkspaceApp({
             break;
           case "profile":
             x.profile = value as Profile;
+            if (!available(x.profile.type, x.profile.design, professional(x)))
+              throw Error("Template unavailable on this plan.");
             break;
           case "status":
             x.status = value as Store["status"];
@@ -479,7 +496,7 @@ export default function WorkspaceApp({
   if (!s)
     return (
       <main className="empty-screen">
-        <section className="panel">
+        <section className="panel pc-onboarding">
           <h1>Register a pharmacy</h1>
           <p>
             Choose your pharmacy type. Complete the checklist before publishing.
@@ -498,13 +515,15 @@ export default function WorkspaceApp({
               onChange={(name) => setNewProfile({ ...newProfile, name })}
             />
             <label className="field">
-              Type
+              Pharmacy type
               <select
+                aria-label="Pharmacy type"
                 value={newProfile.type}
                 onChange={(e) =>
                   setNewProfile({
                     ...newProfile,
                     type: e.target.value as Profile["type"],
+                    accent: e.target.value === "Hospital" ? "blue" : "teal",
                   })
                 }
               >
@@ -525,6 +544,7 @@ export default function WorkspaceApp({
     edit = owner || s.role === "Staff" || s.role === "Publisher",
     canPublish = owner || s.role === "Publisher",
     isLive = !!s.published && s.status === "Active";
+  const pro = professional(s);
   const stockOnly = !!s.published && (tab !== "website" || !owner);
   const reviewed = stockOnly ? { ...s, profile: s.published!.profile } : s;
   const notices = alerts(s);
@@ -572,10 +592,25 @@ export default function WorkspaceApp({
   };
   const setP = (key: keyof Profile, val: string) => {
     dirty(true);
-    setDraft((d) => ({ ...d, [key]: val }));
+    setDraft((d) =>
+      key === "type" && (val === "Retail" || val === "Hospital")
+        ? {
+            ...d,
+            type: val,
+            design: fallback(val),
+            accent: val === "Hospital" ? "blue" : "teal",
+          }
+        : { ...d, [key]: val },
+    );
   };
   const setN = (key: keyof Profile, val: string) =>
-    setNewProfile((d) => ({ ...d, [key]: val }));
+    setNewProfile((d) => ({
+      ...d,
+      [key]: val,
+      ...(key === "type"
+        ? { accent: val === "Hospital" ? ("blue" as const) : ("teal" as const) }
+        : {}),
+    }));
   const saveMed = async (e: FormEvent) => {
     e.preventDefault();
     const parsed = medicineSchema.safeParse({ ...med, id: med.id || uid() });
@@ -742,6 +777,20 @@ export default function WorkspaceApp({
       )}
     </div>
   );
+  const draftPage =
+    tab === "website" && draft.name && draft.type === s.profile.type
+      ? project(
+          {
+            id: "preview",
+            date: new Date().toISOString(),
+            items: s.inventory,
+            profile: draft,
+          },
+          s.rules.days,
+          s.rules.prices,
+          pro,
+        )
+      : null;
   const profileForm = (
     fields: "profile" | "licence" | "pharmacist" | "website",
   ) => (
@@ -988,7 +1037,7 @@ export default function WorkspaceApp({
           <div className="pilot-tag">
             <span /> {privatePilot ? "PRIVATE PILOT" : "WORKSPACE"}
           </div>
-          <small>Government verification pending</small>
+          <small>Pharmacy management</small>
         </div>
       </aside>
       {mobile && (
@@ -1123,7 +1172,10 @@ export default function WorkspaceApp({
                     disabled={!canPublish || s.status !== "Active"}
                   >
                     <RefreshCw size={16} />{" "}
-                    {t("Review & publish stock", "स्टॉक जाँचें और प्रकाशित करें")}
+                    {t(
+                      "Review & publish stock",
+                      "स्टॉक जाँचें और प्रकाशित करें",
+                    )}
                   </Button>
                 </div>
                 <div className="hero-orbit">
@@ -1349,7 +1401,8 @@ export default function WorkspaceApp({
                     onClick={beginPublish}
                     disabled={!canPublish || s.status !== "Active"}
                   >
-                    <Globe size={16} /> {t("Publish stock", "स्टॉक प्रकाशित करें")}
+                    <Globe size={16} />{" "}
+                    {t("Publish stock", "स्टॉक प्रकाशित करें")}
                   </Button>
                 }
               >
@@ -1406,6 +1459,54 @@ export default function WorkspaceApp({
                   </Button>
                 </div>
               </div>
+              {draftPage && (
+                <section className="panel studio-panel">
+                  <div className="pc-heading">
+                    <h2>
+                      {draft.type === "Retail"
+                        ? t("Retail templates", "मेडिकल स्टोर टेम्पलेट")
+                        : t("Hospital templates", "अस्पताल टेम्पलेट")}
+                    </h2>
+                    <Tag>{pro ? "Professional" : "Basic"}</Tag>
+                  </div>
+                  <p>
+                    {t(
+                      "Preview any design. Save your choice, then publish to update the shared link.",
+                      "कोई भी डिज़ाइन देखें। चुनाव सेव करें और वेबसाइट अपडेट करने के लिए प्रकाशित करें।",
+                    )}
+                  </p>
+                  <DesignPicker
+                    key={s.id + draft.type}
+                    page={draftPage}
+                    hi={lang}
+                    pro={pro}
+                    selected={displayDesign(draft.type, draft.design, pro)}
+                    readOnly={!owner || busy}
+                    choose={(design) => setP("design", design)}
+                    upgrade={() => go("billing")}
+                  />
+                  {unsaved && (
+                    <div className="pc-draft-actions">
+                      <span>{t("Unpublished changes", "बदलाव बाकी हैं")}</span>
+                      <Button
+                        disabled={busy || !owner}
+                        kind="primary"
+                        onClick={async () => {
+                          if (
+                            await update(
+                              { ...s, profile: draft },
+                              "Template saved. Publish website to go live.",
+                            )
+                          )
+                            dirty(false);
+                        }}
+                      >
+                        {t("Save draft", "ड्राफ्ट सेव करें")}
+                      </Button>
+                    </div>
+                  )}
+                </section>
+              )}
               <div className="dashboard-grid website-grid">
                 <div>
                   <Section title="Website details" subtitle="Unique store URL">
@@ -1504,16 +1605,22 @@ export default function WorkspaceApp({
                     <StoreView
                       embedded
                       slug={s.slug}
-                      snapshot={project(
-                        {
-                          id: "preview",
-                          date: new Date().toISOString(),
-                          items: s.inventory,
-                          profile: draft,
-                        },
-                        s.rules.days,
-                        s.rules.prices,
-                      )}
+                      snapshot={
+                        draftPage ||
+                        project(
+                          {
+                            id: "new",
+                            date: new Date().toISOString(),
+                            items: [],
+                            profile: s.profile,
+                          },
+                          s.rules.days,
+                          s.rules.prices,
+                          pro,
+                        )
+                      }
+                      hindi={lang}
+                      key={draft.design + String(lang)}
                     />
                   </div>
                 </Section>
@@ -1561,7 +1668,7 @@ export default function WorkspaceApp({
                   </p>
                   <input
                     type="file"
-                    disabled={mode === "local" || busy}
+                    disabled={mode === "local" || busy || !owner}
                     accept=".pdf,.jpg,.jpeg,.png"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
@@ -1627,9 +1734,9 @@ export default function WorkspaceApp({
                 <div>
                   <b>Regulatory confirmation pending</b>
                   <p>
-                    These are proposed pilot checks, not official FSDA
-                    certification. Confirm applicable government requirements
-                    and URL rules before commercial use.
+                    These are internal checks, not official FSDA certification.
+                    Confirm applicable government requirements and URL rules
+                    before commercial use.
                   </p>
                 </div>
               </div>
@@ -1896,7 +2003,9 @@ export default function WorkspaceApp({
                           </td>
                           <td>{x.profile.type}</td>
                           <td>
-                            <Tag tone="muted">{x.plan}</Tag>
+                            <Tag tone="muted">
+                              {professional(x) ? "Professional" : "Basic"}
+                            </Tag>
                           </td>
                           <td>
                             <Tag
@@ -1951,51 +2060,111 @@ export default function WorkspaceApp({
                 <div>
                   <h1>Plans & billing</h1>
                   <p>
-                    Manage a manual pilot subscription. No payments are
-                    collected.
+                    {t(
+                      "Choose a plan for this pharmacy. No automatic billing.",
+                      "इस फ़ार्मेसी का प्लान चुनें। अपने आप भुगतान नहीं होगा।",
+                    )}
                   </p>
                 </div>
-                <Tag>{s.plan} plan</Tag>
+                <Tag>{pro ? "Professional" : "Basic"} plan</Tag>
               </div>
-              <div className="plan-grid">
-                {[
-                  ["Pilot", "₹0", "Evaluation workspace"],
-                  ["Basic", "₹199", "Website, QR, stock listing"],
-                  ["Professional", "₹399", "Multiple workflows and support"],
-                  ["Hospital", "₹999", "Hospital pricing disclosure"],
-                ].map(([plan, price, desc]) => (
-                  <div
-                    className={
-                      "panel plan " + (s.plan === plan ? "selected" : "")
-                    }
-                    key={plan}
-                  >
-                    <h3>{plan}</h3>
-                    <h2>
-                      {price}
-                      <small>/mo</small>
-                    </h2>
-                    <p>{desc}</p>
-                    <Button
-                      kind={s.plan === plan ? "primary" : "outline"}
-                      disabled={busy || !owner || s.plan === plan}
-                      onClick={() =>
-                        commit("request", plan, "Request saved for approval")
-                      }
+              <div className="plan-grid pc-plan-grid">
+                {(["Basic", "Professional"] as const).map((plan) => {
+                  const premium = plan === "Professional",
+                    current = premium === pro;
+                  return (
+                    <div
+                      className={"panel plan " + (current ? "selected" : "")}
+                      key={plan}
                     >
-                      {s.plan === plan
-                        ? "Current plan"
-                        : s.requested === plan
+                      <h2>{plan}</h2>
+                      <p>
+                        {premium
+                          ? t(
+                              "All four designs for your pharmacy type, including both premium layouts.",
+                              "आपकी फ़ार्मेसी के सभी चार डिज़ाइन, दो प्रीमियम सहित।",
+                            )
+                          : t(
+                              "Two templates, public stock search, contact information and QR code.",
+                              "दो टेम्पलेट, स्टॉक खोज, संपर्क और QR कोड।",
+                            )}
+                      </p>
+                      {premium && pro && s.planUntil && (
+                        <b>
+                          {t("Active until ", "समाप्ति ")}
+                          {formatDate(s.planUntil)}
+                        </b>
+                      )}
+                      <Button
+                        kind="outline"
+                        disabled={
+                          busy ||
+                          !owner ||
+                          !!s.requested ||
+                          (current && !premium) ||
+                          mode === "local"
+                        }
+                        onClick={() =>
+                          commit("request", plan, "Request saved for approval")
+                        }
+                      >
+                        {s.requested === plan
                           ? "Requested"
-                          : "Request plan"}
-                    </Button>
+                          : current && !premium
+                            ? "Current plan"
+                            : current
+                              ? "Request renewal"
+                              : "Request " + plan}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="panel">
+                <p>
+                  {t(
+                    "Each Professional approval adds 30 days. On expiry, the website returns to a Basic design at the same URL. No payment is taken here.",
+                    "Professional की मंज़ूरी पर 30 दिन मिलते हैं। अवधि पूरी होने पर उसी लिंक पर Basic डिज़ाइन दिखेगा। यहाँ भुगतान नहीं लिया जाता।",
+                  )}
+                </p>
+                {s.requested && (
+                  <div className="pc-draft-actions">
+                    <b>{s.requested} · Awaiting approval</b>
+                    {owner && (
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          commit("request", "", "Request cancelled")
+                        }
+                      >
+                        Cancel request
+                      </Button>
+                    )}
+                    {admin && (
+                      <Button
+                        disabled={busy}
+                        kind="primary"
+                        onClick={() => commit("approve", true, "Plan updated")}
+                      >
+                        {s.requested === "Professional"
+                          ? "Approve " + subscriptionDays + " days"
+                          : "Approve downgrade"}
+                      </Button>
+                    )}
                   </div>
-                ))}
+                )}
+                <div className="pc-draft-actions">
+                  <Button onClick={() => go("website")}>Choose template</Button>
+                </div>
               </div>
               <div className="info-banner">
                 <CreditCard />
                 <div>
-                  <b>Manual pilot billing only</b>
+                  <b>
+                    {s.payments.length
+                      ? "Payment history"
+                      : "No payments recorded"}
+                  </b>
                   {s.payments.map((p) => (
                     <p key={p.ref}>
                       {formatDate(p.date)} · {p.ref} · {currency(p.amount)}{" "}
@@ -2092,7 +2261,7 @@ export default function WorkspaceApp({
                 <div className="setting-row">
                   <div>
                     <b>Backup workspace</b>
-                    <p>Export your current pilot data as JSON.</p>
+                    <p>Export your pharmacy data as JSON.</p>
                   </div>
                   <Button
                     onClick={() =>
@@ -2185,7 +2354,7 @@ export default function WorkspaceApp({
             <span>
               PharmaConnect · {privatePilot ? "Private pilot" : "Workspace"}
             </span>
-            <span>Not government-approved · Demo data is illustrative</span>
+            <span>Information service · No government affiliation</span>
           </footer>
         </main>
       </div>

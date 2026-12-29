@@ -1,8 +1,26 @@
 export default {
+  agentRules: false,
   outputFileTracingRoot: process.cwd(),
   experimental: { cpus: 2 },
   poweredByHeader: false,
   serverExternalPackages: ["postgres"],
+  async redirects() {
+    // Retire the old showcase without copying personal credentials or local data.
+    const legacy = "pharmaconnect-demo.vercel.app";
+    const origin = "https://pharmaconnect-bkm.vercel.app";
+    return [
+      ["/", "/"],
+      ["/login", "/login"],
+      ["/demo/:path*", "/login"],
+      ["/store/sample-pharmacy", "/templates"],
+      ["/templates", "/templates"],
+    ].map(([source, dest]) => ({
+      source,
+      has: [{ type: "host", value: legacy.replaceAll(".", "[.]") }],
+      destination: origin + dest,
+      permanent: false,
+    }));
+  },
   async headers() {
     return [
       {

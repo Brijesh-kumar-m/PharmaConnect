@@ -1,6 +1,5 @@
 import { z } from "zod";
 import {
-  seed,
   uid,
   project,
   profileSchema,
@@ -19,6 +18,12 @@ import {
   type Store,
   type Workspace,
 } from "./pharma";
+import {
+  available,
+  displayDesign,
+  professional,
+  subscriptionDays,
+} from "./designs";
 export type Query = [string, ...(string | number | null)[]];
 export interface FileVault {
   upload(path: string, content: string): Promise<void>;
@@ -150,9 +155,7 @@ async function bootstrap(db: Db, u: Actor) {
   ]);
   const w: Workspace = prev
     ? JSON.parse(prev.data)
-    : u.admin
-      ? seed()
-      : { language: "en", stores: [], selected: "" };
+    : { language: "en", stores: [], selected: "" };
   const rows: Query[] = [
     [
       "INSERT INTO pc_accounts(id,lang,selected) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",
@@ -202,6 +205,17 @@ async function hydrate(db: Db, row: RecordRow, u: Actor, privileged = false) {
     inventory: [],
     published: row.snapshot ? JSON.parse(row.snapshot) : null,
   };
+  s.profile.design = displayDesign(
+    s.profile.type,
+    s.profile.design,
+    professional(s),
+  );
+  if (s.published)
+    s.published.profile.design = displayDesign(
+      s.published.profile.type,
+      s.published.profile.design,
+      professional(s),
+    );
   if (!privileged)
     s.inventory = (
       await db.all<{ data: string }>([
@@ -248,8 +262,21 @@ export async function publicPage(db: Db, slug: string) {
   ]);
   if (!row) return null;
   const snapshot = JSON.parse(row.data);
-  const rules = JSON.parse(row.current_data).rules || snapshot.rules;
-  return project(snapshot, rules.days, snapshot.rules.prices && rules.prices);
+  const current = JSON.parse(row.current_data);
+  const rules = current.rules || snapshot.rules;
+  return project(
+    snapshot,
+    rules.days,
+    snapshot.rules.prices && rules.prices,
+    professional(current),
+  );
+}
+function checkDesign(s: Store) {
+  if (!available(s.profile.type, s.profile.design, professional(s)))
+    throw new Failure(
+      "Choose a layout for this pharmacy type and active plan.",
+      403,
+    );
 }
 export async function change(db: Db, u: Actor, raw: unknown) {
   const b = z
@@ -274,6 +301,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
   }
   if (action === "create") {
     const s = newStore(profileSchema.parse(value));
+    checkDesign(s);
     const count = await one<{ n: number }>(db, [
       "SELECT count(*) AS n FROM pc_pharmacies WHERE owner=?",
       u.id,
@@ -310,11 +338,13 @@ export async function change(db: Db, u: Actor, raw: unknown) {
   if (b.rev !== row.rev)
     throw new Failure("Store changed. Reload before saving.", 409);
   if (!privileged && s.role !== "Owner") {
-    if (!(
-      (action === "inventory" &&
-        (s.role === "Staff" || s.role === "Publisher")) ||
-      (["publish", "stock"].includes(action) && s.role === "Publisher")
-    ))
+    if (
+      !(
+        (action === "inventory" &&
+          (s.role === "Staff" || s.role === "Publisher")) ||
+        (["publish", "stock"].includes(action) && s.role === "Publisher")
+      )
+    )
       deny();
     // Do not erase fields withheld from the staff workspace.
     Object.assign(s, JSON.parse(row.data), {
@@ -346,6 +376,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     }
     case "profile":
       s.profile = profileSchema.parse(value);
+      checkDesign(s);
       s.verification = "Pending";
       break;
     case "inventory":
@@ -390,6 +421,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
           throw new Failure(
             "Confirm the review and complete the store, licence, pharmacist and stock checklist.",
           );
+        checkDesign(reviewed);
         const next = publish(reviewed);
         s.published = next.published;
         s.history = next.history;
@@ -473,11 +505,27 @@ export async function change(db: Db, u: Actor, raw: unknown) {
         throw new Failure("Enter a valid effective date on or before today.");
       break;
     case "request":
-      s.requested = storeSchema.shape.plan.parse(value);
+      s.requested = z.enum(["Basic", "Professional", ""]).parse(value);
+      if (s.requested === "Basic" && !professional(s))
+        throw new Failure("Basic is already active.");
       break;
     case "approve":
       if (!s.requested) throw new Failure("No pending request");
-      s.plan = storeSchema.shape.plan.parse(s.requested);
+      if (value !== true) throw new Failure("Confirm the plan change.");
+      s.plan = z.enum(["Basic", "Professional"]).parse(s.requested);
+      if (s.plan === "Professional") {
+        const start = professional(s) ? Date.parse(s.planUntil!) : Date.now();
+        s.planUntil = new Date(
+          start + subscriptionDays * 86400000,
+        ).toISOString();
+      } else {
+        delete s.planUntil;
+        s.profile.design = displayDesign(
+          s.profile.type,
+          s.profile.design,
+          false,
+        );
+      }
       s.requested = "";
       break;
     case "payment": {
@@ -548,6 +596,7 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
         profile,
         status,
         plan,
+        planUntil,
         tickets,
         requested,
         rules,
@@ -565,6 +614,7 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
         type: profile.type,
         status,
         plan,
+        planUntil,
         tickets,
         requested,
         rules,

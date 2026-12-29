@@ -1,3 +1,4 @@
+import { demoEnabled, personalMode } from "../../../lib/access";
 import { database, configured } from "../../../lib/platform";
 import { publicPage } from "../../../lib/service";
 import { project, seed } from "../../../lib/pharma";
@@ -6,7 +7,7 @@ import { notFound } from "next/navigation";
 export const dynamic = "force-dynamic";
 import { cache } from "react";
 const getPage = cache(async (slug: string) =>
-  slug === "sample-pharmacy"
+  demoEnabled && slug === "sample-pharmacy"
     ? project(seed().stores[0].published!)
     : configured
       ? await publicPage(database(), slug)
@@ -29,7 +30,11 @@ export async function generateMetadata({
         "."
       : "Pharmacy information",
     robots: {
-      index: !!page && !slug.includes("demo") && slug !== "sample-pharmacy",
+      index:
+        !personalMode() &&
+        !!page &&
+        !slug.includes("demo") &&
+        slug !== "sample-pharmacy",
       follow: true,
     },
   };

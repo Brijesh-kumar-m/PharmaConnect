@@ -1,3 +1,4 @@
+import { permittedEmail, personalMode } from "./access";
 import { vault } from "./vault";
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
@@ -27,12 +28,18 @@ export async function identify() {
     data: { user },
     error,
   } = await authentication().auth.getUser(token);
-  if (error || !user?.email || !user.email_confirmed_at) return null;
+  if (
+    error ||
+    !user?.email ||
+    !user.email_confirmed_at ||
+    !permittedEmail(user.email)
+  )
+    return null;
   return {
     id: user.id,
     email: user.email.toLowerCase(),
     name: user.email.split("@")[0],
-    admin: user.id === process.env.ADMIN_USER_ID,
+    admin: personalMode() || user.id === process.env.ADMIN_USER_ID,
   };
 }
 let pool: ReturnType<typeof postgres> | undefined;
@@ -40,12 +47,17 @@ function connect() {
   if (!process.env.DATABASE_URL) throw Error("Configure DATABASE_URL");
   return (pool ??= postgres(process.env.DATABASE_URL, {
     prepare: false,
-    max: 4,
+    max: 2,
     idle_timeout: 10,
     connect_timeout: 8,
     ssl:
       process.env.NODE_ENV === "production"
-        ? { rejectUnauthorized: true }
+        ? {
+            rejectUnauthorized: true,
+            ...(process.env.DATABASE_CA
+              ? { ca: process.env.DATABASE_CA.replaceAll("\\n", "\n") }
+              : {}),
+          }
         : undefined,
   }));
 }
@@ -74,7 +86,9 @@ export function database(): Db {
 export const configured =
   process.env.DEMO_ONLY === "false" &&
   Boolean(
-    process.env.DATABASE_URL &&
-    process.env.SUPABASE_PUBLISHABLE_KEY &&
-    process.env.SUPABASE_URL,
+    (!personalMode() ||
+      (process.env.PERSONAL_TEST_EMAIL && process.env.APP_ORIGIN)) &&
+      process.env.DATABASE_URL &&
+      process.env.SUPABASE_PUBLISHABLE_KEY &&
+      process.env.SUPABASE_URL,
   );

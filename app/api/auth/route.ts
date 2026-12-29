@@ -1,11 +1,13 @@
-import { NextResponse } from "next/server";
 import { appOrigin } from "../../../lib/origin";
 import { authentication, cookieName, configured } from "../../../lib/platform";
-const go = (url: string) =>
-  new NextResponse(null, {
-    status: 303,
-    headers: { Location: url, "Cache-Control": "no-store" },
-  });
+import { personalMode, permittedEmail } from "../../../lib/access";
+import {
+  cookieOptions,
+  emailLogin,
+  flowCookie,
+  go,
+  sessionResponse,
+} from "../../../lib/login";
 export async function POST(req: Request) {
   if (
     req.headers.get("origin") !== appOrigin(req) ||
@@ -25,30 +27,49 @@ export async function POST(req: Request) {
   if (action === "out") {
     const r = go("/");
     r.cookies.delete(cookieName);
+    r.cookies.delete(flowCookie);
     return r;
   }
-  const email = String(form.get("email") || "").trim(),
-    password = String(form.get("password") || "");
-  if (!email || !password || email.length > 254 || password.length > 256)
+  const email = String(form.get("email") || "")
+    .trim()
+    .toLowerCase();
+  if (!email || email.length > 254 || !permittedEmail(email))
     return go("/login?reason=invalid");
+  const emailRedirectTo = appOrigin(req) + "/auth/confirmed";
   try {
+    if (personalMode()) {
+      if (action !== "link") return go("/login?reason=invalid");
+      const flow = emailLogin();
+      const { error } = await flow.auth.signInWithOtp({
+        email,
+        options: { emailRedirectTo },
+      });
+      if (error || !flow.verifier())
+        return go(
+          error?.status === 429 ? "/login?reason=limit" : "/login?reason=setup",
+        );
+      const r = go("/login?reason=sent");
+      r.cookies.set(flowCookie, flow.verifier(), {
+        ...cookieOptions,
+        maxAge: 3600,
+      });
+      return r;
+    }
+    const password = String(form.get("password") || "");
+    if (
+      !["login", "register"].includes(String(action)) ||
+      password.length < 8 ||
+      password.length > 256
+    )
+      return go("/login?reason=invalid");
     const { auth } = authentication();
     const { data, error } =
       action === "register"
-        ? await auth.signUp({ email, password })
+        ? await auth.signUp({ email, password, options: { emailRedirectTo } })
         : await auth.signInWithPassword({ email, password });
     if (error) return go("/login?reason=invalid");
     if (!data.session) return go("/login?reason=confirm");
-    if (!data.user?.email_confirmed_at) return go("/login?reason=confirm");
-    const response = go("/");
-    response.cookies.set(cookieName, data.session.access_token, {
-      path: "/",
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      maxAge: data.session.expires_in,
-    });
-    return response;
+    return sessionResponse(data.user, data.session);
   } catch {
     return go("/login?reason=setup");
   }

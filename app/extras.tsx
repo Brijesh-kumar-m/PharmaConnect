@@ -7,6 +7,7 @@ import {
   type Medicine,
 } from "../lib/pharma";
 
+import { professional } from "../lib/designs";
 import { readFile, preview, mapping, templateData } from "../lib/imports";
 
 type Commit = (
@@ -308,7 +309,8 @@ export function Extras({
           {result.map((r) => (
             <details key={r.id + "-" + r.rev}>
               <summary>
-                {r.name} · {r.type} · {r.plan} · {r.status}
+                {r.name} · {r.type} ·{" "}
+                {professional(r) ? "Professional" : "Basic"} · {r.status}
               </summary>
               <p>
                 Licence expiry {r.licenceExpiry || "missing"} · Document{" "}
@@ -346,7 +348,10 @@ export function Extras({
                     className="btn primary"
                     onClick={() => op(r, "approve", true)}
                   >
-                    Approve {r.requested} plan
+                    Approve {r.requested}{" "}
+                    {r.requested === "Professional"
+                      ? "for 30 days"
+                      : "downgrade"}
                   </button>
                 )}
                 {r.tickets

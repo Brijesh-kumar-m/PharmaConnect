@@ -1,6 +1,7 @@
 "use client";
 import { use, useEffect, useState } from "react";
 import { workspaceSchema, project, type Store } from "../../../lib/pharma";
+import { professional } from "../../../lib/designs";
 import StoreView from "../../store-view";
 export default function Preview({
   params,
@@ -37,6 +38,7 @@ export default function Preview({
             store.published,
             store.rules.days,
             store.rules.prices,
+            professional(store),
           )}
         />
       ) : (

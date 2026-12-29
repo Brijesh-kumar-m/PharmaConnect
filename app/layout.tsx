@@ -2,9 +2,11 @@ import "@fontsource-variable/manrope";
 import "./shop.css";
 import type { Metadata } from "next";
 import "./globals.css";
+import "./designs.css";
 export const metadata: Metadata = {
   title: "PharmaConnect — Pharmacy workspace",
-  description: "Pharmacy website, inventory and compliance readiness pilot",
+  description:
+    "Manage your pharmacy website and publish reviewed medicine availability.",
   icons: { icon: "/favicon.svg" },
 };
 export default function RootLayout({
