@@ -15,22 +15,27 @@ export const medicineSchema = z.object({
   ptc: money,
   expiry: short.regex(/^$|^\d{4}-(0[1-9]|1[012])$/),
   batch: short.default(""),
+  updatedAt: z.string().datetime().optional(),
 });
+const picture = z
+  .string()
+  .max(160100)
+  .regex(
+    /^$|^data:image\/(?:jpeg;base64,\/9j\/|png;base64,iVBORw0KGgo)[A-Za-z0-9+/]+=*$/,
+  );
 export const profileSchema = z.object({
   name: short.min(1),
   type: z.enum(["Retail", "Hospital"]),
   owner: short,
-  address: z.string().max(1000),
+  address: z.string().trim().max(1000),
   city: short,
   phone: short,
   licence: short,
   licenceExpiry: short,
   pharmacist: short,
   registration: short,
-  pharmacistPhoto: z
-    .string()
-    .max(180000)
-    .regex(/^$|^data:image\/(?:jpeg|png);base64,[a-zA-Z0-9+/]+=*$/),
+  pharmacistPhoto: picture,
+  logo: picture.optional(),
   hours: short,
   accent: z.enum(["teal", "blue", "purple"]),
   tagline: short,
@@ -82,6 +87,9 @@ export const storeSchema = z.object({
   role: z.enum(["Owner", "Viewer", "Staff", "Publisher"]).default("Owner"),
   rules: ruleSchema.default(defaults),
   qr: z.boolean().default(false),
+  verification: z
+    .enum(["Pending", "Reviewed", "Changes requested"])
+    .default("Pending"),
   document: short.default(""),
   members: z
     .array(z.object({ email: z.string().email(), role: roleSchema }))
@@ -180,6 +188,10 @@ export const validPhone = (s: string) =>
   /^(?:\+?91)?[0-9]{10}$/.test(s.replace(/[\s()-]/g, ""));
 export const template = (id: string) =>
   id === "demo-sharma" || id === "demo-o2";
+export function reviewDays(published: string, period: number, at = Date.now()) {
+  const due = ist(Date.parse(published) + period * 86400000);
+  return Math.round((Date.parse(due) - Date.parse(ist(at))) / 86400000);
+}
 export const ready = (s: Store) =>
   requirements(s).filter((c) => c.required && !c.done);
 export const requirements = (s: Store) => [
@@ -229,9 +241,7 @@ export const requirements = (s: Store) => [
   },
   {
     label: "Stock reviewed in time",
-    done:
-      !!s.published &&
-      Date.now() - Date.parse(s.published.date) < s.rules.days * 86400000,
+    done: !!s.published && reviewDays(s.published.date, s.rules.days) > 0,
     tab: "compliance",
   },
   { label: "QR code downloaded", done: s.qr, tab: "qr" },
@@ -315,7 +325,7 @@ export function seed(): Workspace {
     city: "Prayagraj",
     phone: "",
     licence: "DEMO-UP-001",
-    licenceExpiry: "2027-12-31",
+    licenceExpiry: String(Number(ist().slice(0, 4)) + 1) + "-12-31",
     pharmacist: "Amit Sharma (Demo)",
     registration: "DEMO-PH-001",
     tagline: "Your neighbourhood pharmacy.",
@@ -339,7 +349,7 @@ export function seed(): Workspace {
         mrp,
         ptr,
         ptc,
-        expiry: "2028-12",
+        expiry: String(Number(ist().slice(0, 4)) + 2) + "-12",
       }),
     ),
   };
@@ -470,6 +480,7 @@ export function project(
     period,
     profile: {
       name,
+      logo: p.logo || "",
       type,
       city,
       phone: validPhone(phone) ? phone : "",
@@ -482,7 +493,7 @@ export function project(
       accent,
       tagline,
     },
-    items: items.map(
+    items: combineBatches(items, p.type === "Hospital" && prices).map(
       ({
         name,
         brand,
@@ -565,3 +576,98 @@ export const routeSlug = (host: string, domain: string) => {
     ? s
     : "";
 };
+
+export const slugSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(63)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .refine(
+    (v) =>
+      ![
+        "www",
+        "app",
+        "admin",
+        "api",
+        "login",
+        "sample-pharmacy",
+        "sharma-medical-demo",
+        "o2-hospital-demo",
+      ].includes(v),
+    "Reserved website address",
+  );
+function combineBatches(rows: Medicine[], prices: boolean) {
+  const byKey = new Map<string, Medicine>();
+  for (const row of rows) {
+    const key = JSON.stringify([
+      row.name,
+      row.generic,
+      row.brand,
+      row.form,
+      row.strength,
+      ...(prices ? [row.manufacturer, row.ptr, row.ptc] : []),
+    ]).toLowerCase();
+    if (!byKey.has(key) || inStock(row)) byKey.set(key, row);
+  }
+  return Array.from(byKey.values());
+}
+export function alerts(s: Store, now = Date.now()) {
+  const messages: { kind: string; text: string; day: string }[] = [];
+  const today = ist(now);
+  if (s.published) {
+    const date = ist(Date.parse(s.published.date) + s.rules.days * 86400000);
+    const left = reviewDays(s.published.date, s.rules.days, now);
+    if (left <= 2)
+      messages.push({
+        kind:
+          left < 0
+            ? "overdue"
+            : left === 0
+              ? "due"
+              : left === 1
+                ? "tomorrow"
+                : "upcoming",
+        day: date,
+        text:
+          left < 0
+            ? "Stock review overdue by " + -left + " day(s)"
+            : left === 0
+              ? "Stock review due today"
+              : "Review stock in " + left + " day(s)",
+      });
+  }
+  const expiry = s.profile.licenceExpiry;
+  if (validDate(expiry)) {
+    const days = Math.round(
+      (Date.parse(expiry) - Date.parse(today)) / 86400000,
+    );
+    if (days <= 30)
+      messages.push({
+        kind:
+          days < 0
+            ? "expired"
+            : days === 0
+              ? "expires"
+              : days <= 7
+                ? "week"
+                : "month",
+        day: expiry,
+        text:
+          days < 0
+            ? "Licence expired"
+            : days === 0
+              ? "Licence expires today"
+              : "Licence expires in " + days + " day(s)",
+      });
+  }
+  const count = s.inventory.filter((m) => expired(m) && m.quantity > 0).length;
+  if (count)
+    messages.push({
+      kind: "stock-expired",
+      day: today,
+      text: count + " expired stock item(s) excluded from availability",
+    });
+  return messages;
+}

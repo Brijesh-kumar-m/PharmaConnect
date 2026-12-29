@@ -1,3 +1,4 @@
+import { vault } from "./vault";
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
@@ -60,6 +61,7 @@ export function database(): Db {
       return results;
     });
   return {
+    vault,
     async all<T>(q: Query) {
       return (await run([q]))[0] as unknown as T[];
     },
@@ -68,3 +70,11 @@ export function database(): Db {
     },
   };
 }
+
+export const configured =
+  process.env.DEMO_ONLY === "false" &&
+  Boolean(
+    process.env.DATABASE_URL &&
+    process.env.SUPABASE_PUBLISHABLE_KEY &&
+    process.env.SUPABASE_URL,
+  );

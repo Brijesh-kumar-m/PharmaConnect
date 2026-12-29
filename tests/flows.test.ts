@@ -309,3 +309,170 @@ it.each([
   ).toBe(url);
   expect(qrSVG(url)).toMatch(/^<svg/);
 });
+import { alerts } from "../lib/pharma";
+import { notices } from "../lib/reminders";
+it("requires owner first publication and preserves the approved profile on staff stock updates", async () => {
+  const draft = (await workspace(db, u)).stores[1];
+  const member = [{ email: other.email, role: "Publisher" }];
+  await action("members", member, u, draft);
+  await expect(
+    action("publish", true, other, (await workspace(db, other)).stores[0]),
+  ).rejects.toMatchObject({ status: 403 });
+  const approved = s.profile.name;
+  await action("members", member);
+  await fresh();
+  await action("profile", { ...s.profile, name: "Unreviewed" });
+  await fresh();
+  await action("inventory", s.inventory.slice(0, 2), other);
+  await fresh();
+  await action("publish", true, other);
+  await fresh();
+  expect((await publicPage(db, s.slug))?.profile.name).toBe(approved);
+  expect((await publicPage(db, s.slug))?.items).toHaveLength(2);
+  expect(s.profile.name).toBe("Unreviewed");
+  await action("publish", true);
+  expect((await publicPage(db, s.slug))?.profile.name).toBe("Unreviewed");
+});
+it("locks published slugs and reserves sample addresses", async () => {
+  await expect(action("slug", "example")).rejects.toMatchObject({
+    status: 409,
+  });
+  const draft = (await workspace(db, u)).stores[1];
+  for (const slug of ["sample-pharmacy", "api", "two--hyphens"])
+    await expect(action("slug", slug, u, draft)).rejects.toThrow();
+  await action("slug", "Example-Store", u, draft);
+  await action("create", s.profile, other);
+  const second = (await workspace(db, other)).stores[0];
+  await expect(
+    action("slug", "example-store", other, second),
+  ).rejects.toMatchObject({ status: 409 });
+});
+it("shows one retail item for multiple batches and excludes expired quantities", () => {
+  const a = s.published!.items[0],
+    b = { ...a, batch: "B", id: "b", expiry: "2099-10" };
+  a.expiry = "2000-08";
+  s.published!.items = [b, a];
+  expect(project(s.published!).items).toMatchObject([{ available: true }]);
+  b.quantity = 0;
+  expect(project(s.published!).items).toMatchObject([{ available: false }]);
+});
+it("emits review and licence notices on India calendar dates and skips demos", () => {
+  const at = Date.parse("2026-12-20T18:31:00Z");
+  s.published!.date = new Date(at).toISOString();
+  s.profile.licenceExpiry = "2026-12-28";
+  expect(notices(s, u.email, at + 5 * 86400000)).toEqual([]);
+  s.id = "real-tenant";
+  for (const [i, kind] of [
+    "upcoming",
+    "tomorrow",
+    "due",
+    "overdue",
+  ].entries()) {
+    const day = at + (5 + i) * 86400000;
+    expect(alerts(s, day)[0].kind).toBe(kind);
+    expect(notices(s, u.email, day).map((n) => n.kind)).toContain(kind);
+  }
+  expect(alerts(s, at + 7 * 86400000).map((n) => n.kind)).toContain("expires");
+  s.status = "Paused";
+  expect(notices(s, u.email, at + 7 * 86400000)).toEqual([]);
+});
+it("stores only document keys, signs for the owner, cleans replacements and resets review", async () => {
+  const files = new Set<string>();
+  db.vault = {
+    async upload(key) {
+      files.add(key);
+    },
+    async sign(key) {
+      if (!files.has(key)) throw Error();
+      return "signed:" + key;
+    },
+    async remove(key) {
+      files.delete(key);
+    },
+  };
+  const file = {
+    name: "example.pdf",
+    content: "data:application/pdf;base64,JVBERi0xLjQK",
+  };
+  await expect(
+    action("document", {
+      ...file,
+      content: "data:application/pdf;base64,abcd",
+    }),
+  ).rejects.toThrow();
+  await action("document", file);
+  await fresh();
+  const signed = await readExtra(db, u, ["document", s.id]);
+  expect(signed).toContain("signed:" + u.id + "/" + s.id + "/");
+  await expect(readExtra(db, other, ["document", s.id])).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(action("verify", "Reviewed", other)).rejects.toMatchObject({
+    status: 403,
+  });
+  await action("verify", "Reviewed");
+  await fresh();
+  expect(s.verification).toBe("Reviewed");
+  await action("document", file);
+  await fresh();
+  expect(s.verification).toBe("Pending");
+  expect(files.size).toBe(1);
+  expect(await readExtra(db, u, ["document", s.id])).not.toBe(signed);
+  expect(
+    JSON.stringify(sql.prepare("SELECT * FROM pc_documents").all()),
+  ).not.toContain("JVBER");
+});
+it("serves tenant-scoped REST workflows with explicit review and revision checks", async () => {
+  const api = (path: string, method = "GET", body?: object, user = u) =>
+    handle(
+      new Request("https://example.test/api/" + path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+      db,
+      user,
+    );
+  const write = async (path: string, method: string, body: object) => {
+    const r = await api(path, method, {
+      store: s.id,
+      rev: s.revision,
+      ...body,
+    });
+    expect(r.status, path).toBe(200);
+    await fresh();
+  };
+  expect(
+    (await api("inventory?store=" + s.id, "GET", undefined, other)).status,
+  ).toBe(404);
+  expect((await (await api("pharmacies/current")).json()).id).toBe(s.id);
+  expect((await api("inventory", "POST", { store: s.id, rev: 0 })).status).toBe(
+    409,
+  );
+  await write("pharmacies/current", "PATCH", { profile: { name: "New name" } });
+  await write("inventory", "POST", { item: { name: "Swabs", quantity: 2 } });
+  const item = (await (await api("inventory?q=swab")).json()).items[0];
+  expect(item.updatedAt).toBeTruthy();
+  await write("inventory/" + item.id, "PATCH", { item: { quantity: 0 } });
+  await write("inventory/" + item.id, "DELETE", {});
+  await write("inventory/import", "POST", {
+    items: [{ name: "New kit", quantity: 5 }],
+  });
+  expect(
+    (await api("stock/publish", "POST", { store: s.id, rev: s.revision }))
+      .status,
+  ).toBe(400);
+  await write("stock/publish", "POST", { confirmed: true });
+  expect((await publicPage(db, s.slug))?.profile.name).not.toBe("New name");
+  await write("website/publish", "POST", { confirmed: true });
+  expect((await publicPage(db, s.slug))?.profile.name).toBe("New name");
+  expect((await (await api("qr")).json()).url).toBe(
+    "https://example.test/store/" + s.slug,
+  );
+  expect(
+    (await (await api("compliance")).json()).checks.length,
+  ).toBeGreaterThan(3);
+  expect(
+    (await api("pharmacies", "POST", { profile: s.profile }, other)).status,
+  ).toBe(200);
+});

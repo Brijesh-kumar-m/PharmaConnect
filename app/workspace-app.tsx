@@ -65,7 +65,9 @@ import {
   toCSV,
   medicineSchema,
 } from "../lib/pharma";
-import { api, Importer, Extras, Landing, fileLink } from "./extras";
+import { Landing } from "./landing";
+import { alerts, slugSchema, workspaceSchema, reviewDays } from "../lib/pharma";
+import { api, Importer, Extras, fileLink } from "./extras";
 import {
   project,
   ready,
@@ -261,7 +263,13 @@ function Stat({
     </div>
   );
 }
-export default function WorkspaceApp() {
+export default function WorkspaceApp({
+  demoOnly = false,
+  autoDemo = false,
+}: {
+  demoOnly?: boolean;
+  autoDemo?: boolean;
+}) {
   const [ws, setWs] = useState<Workspace | null>(null),
     [mode, setMode] = useState<"cloud" | "local">("cloud"),
     [user, setUser] = useState("Owner"),
@@ -286,7 +294,7 @@ export default function WorkspaceApp() {
     [previewMode, setPreviewMode] = useState("desktop"),
     [confirmReview, setConfirmReview] = useState(false);
 
-  const [guest, setGuest] = useState(false),
+  const [guest, setGuest] = useState(demoOnly && !autoDemo),
     [admin, setAdmin] = useState(false),
     [error, fail] = useState(""),
     [unsaved, dirty] = useState(false);
@@ -295,7 +303,24 @@ export default function WorkspaceApp() {
     setUser(d.user);
     setAdmin(d.admin);
   };
+  const openDemo = () => {
+    try {
+      const data = localStorage.getItem("pc-demo-v2");
+      const saved = data ? workspaceSchema.parse(JSON.parse(data)) : seed();
+      localStorage.setItem("pc-demo-v2", JSON.stringify(saved));
+      setWs(saved);
+    } catch {
+      setWs(seed());
+    }
+    setMode("local");
+    setGuest(false);
+  };
   useEffect(() => {
+    if (autoDemo) {
+      openDemo();
+      return;
+    }
+    if (demoOnly) return;
     api("workspace")
       .then((d) => (d ? hydrate(d) : setGuest(true)))
       .catch(() => fail("Could not load the database. Reload to retry."));
@@ -349,6 +374,23 @@ export default function WorkspaceApp() {
           case "language":
             w.language = value as Workspace["language"];
             break;
+          case "slug": {
+            const slug = slugSchema.parse(value);
+            if (
+              x.published ||
+              w.stores.some((y) => y.id !== x.id && y.slug === slug)
+            )
+              throw Error("That address is unavailable.");
+            x.slug = slug;
+            break;
+          }
+          case "stock": {
+            if (!x.published) throw Error("Publish the website first.");
+            const next = publish({ ...x, profile: x.published.profile });
+            x.published = next.published;
+            x.history = next.history;
+            break;
+          }
           case "publish":
             Object.assign(x, publish(x));
             break;
@@ -372,6 +414,7 @@ export default function WorkspaceApp() {
           default:
             throw Error("Sign in to use this feature.");
         }
+        workspaceSchema.parse(w);
         w.stores = w.stores.map((store) => storeSchema.parse(store));
         localStorage.setItem("pc-demo-v2", JSON.stringify(w));
         setWs(w);
@@ -421,17 +464,7 @@ export default function WorkspaceApp() {
       ) || [],
     [s, query, filter],
   );
-  if (guest)
-    return (
-      <Landing
-        local={() => {
-          const data = localStorage.getItem("pc-demo-v2");
-          setWs(data ? JSON.parse(data) : seed());
-          setMode("local");
-          setGuest(false);
-        }}
-      />
-    );
+  if (guest) return <Landing demoOnly={demoOnly} local={openDemo} />;
   if (!ws)
     return (
       <main className="empty-screen">
@@ -492,21 +525,16 @@ export default function WorkspaceApp() {
     edit = owner || s.role === "Staff" || s.role === "Publisher",
     canPublish = owner || s.role === "Publisher",
     isLive = !!s.published && s.status === "Active";
+  const stockOnly = !!s.published && (tab !== "website" || !owner);
+  const reviewed = stockOnly ? { ...s, profile: s.published!.profile } : s;
+  const notices = alerts(s);
   const checks = requirements(s),
     complete = checks.filter((c) => c.done).length,
     progress = Math.round((complete / checks.length) * 100);
   const stock = s.inventory.filter((m) => inStock(m)).length,
     low = s.inventory.filter((m) => inStock(m) && m.quantity <= 10).length;
   const days = s.published
-    ? Math.max(
-        0,
-        Math.ceil(
-          (Date.parse(s.published.date) +
-            s.rules.days * 86400000 -
-            Date.now()) /
-            86400000,
-        ),
-      )
+    ? Math.max(0, reviewDays(s.published.date, s.rules.days))
     : 0;
   const initial = (s.profile.name || "P")
     .split(" ")
@@ -517,7 +545,13 @@ export default function WorkspaceApp() {
     typeof window !== "undefined"
       ? window.location.origin + "/store/" + s.slug
       : "/store/" + s.slug;
-  const qr = () => qrSVG(pageUrl);
+  const previewUrl =
+    mode === "local" ? window.location.origin + "/demo/" + s.slug : pageUrl;
+  const qrUrl =
+    mode === "local"
+      ? window.location.origin + "/store/sample-pharmacy"
+      : pageUrl;
+  const qr = () => qrSVG(qrUrl);
   const copy = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -566,6 +600,10 @@ export default function WorkspaceApp() {
       setModal(null);
   };
   const beginPublish = () => {
+    if (!owner && !s.published) {
+      fail("Only an owner can publish the first website.");
+      return;
+    }
     if (!canPublish) {
       fail("Publisher access required.");
       return;
@@ -578,8 +616,14 @@ export default function WorkspaceApp() {
     setModal("publish");
   };
   const performPublish = async () => {
-    if (!confirmReview || ready(s).length) return;
-    if (await commit("publish", true, "Website and stock published"))
+    if (!confirmReview || ready(reviewed).length) return;
+    if (
+      await commit(
+        stockOnly ? "stock" : "publish",
+        true,
+        stockOnly ? "Stock published" : "Website and stock published",
+      )
+    )
       setModal(null);
   };
   const addStore = () => {
@@ -819,6 +863,37 @@ export default function WorkspaceApp() {
         )}
         {fields === "website" && (
           <>
+            <label className="field">
+              <span>Store logo (JPEG/PNG, max 120 KB)</span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  if (
+                    f.size > 120000 ||
+                    !["image/jpeg", "image/png"].includes(f.type)
+                  ) {
+                    fail("Select JPEG/PNG under 120 KB.");
+                    return;
+                  }
+                  const reader = new FileReader();
+                  reader.onload = () => setP("logo", String(reader.result));
+                  reader.readAsDataURL(f);
+                }}
+              />
+            </label>
+            {draft.logo && (
+              <div className="person">
+                <img
+                  className="avatar big"
+                  src={draft.logo}
+                  alt="Logo preview"
+                />
+                <Button onClick={() => setP("logo", "")}>Remove logo</Button>
+              </div>
+            )}
             <Field
               label="Website headline"
               value={draft.tagline}
@@ -971,6 +1046,28 @@ export default function WorkspaceApp() {
           </div>
         </header>
         <main className="content">
+          {mode === "local" && (
+            <div className="demo-line">
+              <span>
+                {t(
+                  "Demo only · Use sample data. Changes stay in this browser.",
+                  "डेमो · केवल काल्पनिक जानकारी डालें। बदलाव इसी ब्राउज़र में रहेंगे।",
+                )}
+              </span>
+              <button className="link-btn" onClick={() => location.assign("/")}>
+                {t("Exit demo", "बाहर जाएँ")}
+              </button>
+            </div>
+          )}
+          {["overview", "compliance", "licence"].includes(tab) &&
+            notices
+              .filter((n) => n.kind !== "upcoming")
+              .map((n) => (
+                <div className="pc-alert" key={n.kind}>
+                  <AlertTriangle size={18} />
+                  {n.text}
+                </div>
+              ))}
           {tab === "overview" && (
             <>
               <div className="welcome">
@@ -1020,12 +1117,13 @@ export default function WorkspaceApp() {
                       ? "Your next stock review is due in " + days + " days."
                       : "Review your stock before publishing."}
                   </p>
-                  <Button kind="white" onClick={beginPublish}>
+                  <Button
+                    kind="white"
+                    onClick={beginPublish}
+                    disabled={!canPublish || s.status !== "Active"}
+                  >
                     <RefreshCw size={16} />{" "}
-                    {t(
-                      "Review & publish stock",
-                      "स्टॉक जाँचें और प्रकाशित करें",
-                    )}
+                    {t("Review & publish stock", "स्टॉक जाँचें और प्रकाशित करें")}
                   </Button>
                 </div>
                 <div className="hero-orbit">
@@ -1246,9 +1344,12 @@ export default function WorkspaceApp() {
                 title="All medicines"
                 subtitle="Changes are unpublished until you review & publish."
                 action={
-                  <Button kind="primary" onClick={beginPublish}>
-                    <Globe size={16} />{" "}
-                    {t("Publish stock", "स्टॉक प्रकाशित करें")}
+                  <Button
+                    kind="primary"
+                    onClick={beginPublish}
+                    disabled={!canPublish || s.status !== "Active"}
+                  >
+                    <Globe size={16} /> {t("Publish stock", "स्टॉक प्रकाशित करें")}
                   </Button>
                 }
               >
@@ -1286,17 +1387,21 @@ export default function WorkspaceApp() {
                   <p>Customize and publish a patient-facing disclosure page.</p>
                 </div>
                 <div className="actions">
-                  {isLive && mode === "cloud" && (
+                  {isLive && (
                     <a
                       className="btn outline"
-                      href={pageUrl}
+                      href={previewUrl}
                       target="_blank"
                       rel="noreferrer"
                     >
                       <ExternalLink size={17} /> Open website
                     </a>
                   )}
-                  <Button kind="primary" onClick={beginPublish}>
+                  <Button
+                    kind="primary"
+                    disabled={!owner || s.status !== "Active"}
+                    onClick={beginPublish}
+                  >
                     <Globe size={17} /> Publish website
                   </Button>
                 </div>
@@ -1306,15 +1411,51 @@ export default function WorkspaceApp() {
                   <Section title="Website details" subtitle="Unique store URL">
                     <div className="url-field">
                       <Globe size={18} />
-                      <input readOnly value={pageUrl} />
+                      <input readOnly value={previewUrl} />
                       <button
                         className="icon-btn"
-                        onClick={() => copy(pageUrl)}
+                        onClick={() => copy(previewUrl)}
                         title="Copy URL"
                       >
                         <Copy size={17} />
                       </button>
                     </div>
+                    {!s.published && owner && (
+                      <form
+                        className="slug-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const value = new FormData(e.currentTarget).get(
+                            "slug",
+                          );
+                          if (!slugSchema.safeParse(value).success)
+                            return fail(
+                              "Choose 3–63 letters, digits or single hyphens. Avoid reserved names.",
+                            );
+                          commit("slug", value, "Website address saved");
+                        }}
+                      >
+                        <label className="field">
+                          Store URL name
+                          <input
+                            key={s.slug}
+                            name="slug"
+                            defaultValue={s.slug}
+                            required
+                            minLength={3}
+                            maxLength={63}
+                          />
+                        </label>
+                        <Button type="submit" disabled={busy}>
+                          Save address
+                        </Button>
+                      </form>
+                    )}
+                    <p className="tiny">
+                      {s.published
+                        ? "The address is locked to preserve printed QR codes."
+                        : "Choose an address before first publication."}
+                    </p>
                     <div className="notice-line">
                       {s.published ? (
                         <Tag>Published {formatDate(s.published.date)}</Tag>
@@ -1322,9 +1463,11 @@ export default function WorkspaceApp() {
                         <Tag tone="muted">Not published</Tag>
                       )}
                       <span className="tiny">
-                        {privatePilot
-                          ? "Private pilot. Access is restricted."
-                          : "Published pages can be viewed without signing in."}
+                        {mode === "local"
+                          ? "Local preview only."
+                          : privatePilot
+                            ? "Private pilot. Access is restricted."
+                            : "Published pages can be viewed without signing in."}
                       </span>
                     </div>
                   </Section>
@@ -1411,6 +1554,11 @@ export default function WorkspaceApp() {
                   title="Private licence document"
                   subtitle="Only visible to the owner. PDF, PNG or JPEG, up to 500 KB."
                 >
+                  <p className="tiny">
+                    {mode === "local"
+                      ? "Real documents are disabled in demo mode."
+                      : "Internal review · " + (s.verification || "Pending")}
+                  </p>
                   <input
                     type="file"
                     disabled={mode === "local" || busy}
@@ -1466,7 +1614,11 @@ export default function WorkspaceApp() {
                     disclosure.
                   </p>
                 </div>
-                <Button kind="primary" onClick={beginPublish}>
+                <Button
+                  kind="primary"
+                  onClick={beginPublish}
+                  disabled={!canPublish || s.status !== "Active"}
+                >
                   <RefreshCw size={17} /> Review & publish
                 </Button>
               </div>
@@ -1520,7 +1672,11 @@ export default function WorkspaceApp() {
                     </strong>
                     <p>Last published: {formatDate(s.published?.date || "")}</p>
                   </div>
-                  <Button onClick={beginPublish} kind="primary">
+                  <Button
+                    onClick={beginPublish}
+                    kind="primary"
+                    disabled={!canPublish || s.status !== "Active"}
+                  >
                     <CheckCircle2 size={17} /> Confirm stock review
                   </Button>
                   <p className="tiny">
@@ -1577,12 +1733,22 @@ export default function WorkspaceApp() {
                 </div>
               </div>
               <div className="dashboard-grid">
-                <Section title="Printable counter poster">
+                <Section
+                  title={
+                    mode === "local"
+                      ? "Sample counter poster"
+                      : "Printable counter poster"
+                  }
+                >
                   <div className="qr-poster">
                     <span className="brand-mark">
                       <Cross />
                     </span>
-                    <h2>{s.published?.profile.name || s.profile.name}</h2>
+                    <h2>
+                      {mode === "local"
+                        ? "Sharma Medical Store · Demo"
+                        : s.published?.profile.name || s.profile.name}
+                    </h2>
                     <p>हमारी वेबसाइट देखें · Scan to view</p>
                     {isLive ? (
                       <div
@@ -1593,7 +1759,7 @@ export default function WorkspaceApp() {
                       <p>Publish and activate the store first.</p>
                     )}
                     <strong>Medicine stock • Licence • Pharmacist</strong>
-                    <small>{pageUrl}</small>
+                    <small>{qrUrl}</small>
                     <span className="tiny">Powered by PharmaConnect</span>
                   </div>
                 </Section>
@@ -1603,11 +1769,11 @@ export default function WorkspaceApp() {
                 >
                   <div className="url-field">
                     <Globe size={18} />
-                    <input readOnly value={pageUrl} />
+                    <input readOnly value={qrUrl} />
                     <button
                       className="icon-btn"
                       title="Copy"
-                      onClick={() => copy(pageUrl)}
+                      onClick={() => copy(qrUrl)}
                     >
                       <Copy size={17} />
                     </button>
@@ -1617,7 +1783,7 @@ export default function WorkspaceApp() {
                       kind="primary"
                       disabled={!isLive}
                       onClick={async () => {
-                        fileLink(s.slug + "-qr.png", await qrPNG(pageUrl));
+                        fileLink(s.slug + "-qr.png", await qrPNG(qrUrl));
                         if (owner) commit("qr", true, "QR generated");
                       }}
                     >
@@ -1655,7 +1821,7 @@ export default function WorkspaceApp() {
                     <CircleHelp size={20} />
                     <p>
                       {mode === "local"
-                        ? "Demo only. Local stock is not shared through this link."
+                        ? "Demo QR opens the public sample. Your edits stay in this browser."
                         : privatePilot
                           ? "Private site. Scanning this QR requires authorized access."
                           : "Scan and check the published link on another device before printing."}{" "}
@@ -1832,13 +1998,29 @@ export default function WorkspaceApp() {
                   <b>Manual pilot billing only</b>
                   {s.payments.map((p) => (
                     <p key={p.ref}>
-                      {formatDate(p.date)} · {p.ref} · {currency(p.amount)}
+                      {formatDate(p.date)} · {p.ref} · {currency(p.amount)}{" "}
+                      <Button
+                        onClick={() =>
+                          download(
+                            "payment-receipt.txt",
+                            [
+                              "PharmaConnect payment receipt",
+                              s.profile.name,
+                              p.ref,
+                              formatDate(p.date),
+                              currency(p.amount),
+                              "Manual payment record. This receipt is not a GST tax invoice.",
+                            ].join("\n"),
+                          )
+                        }
+                      >
+                        Receipt
+                      </Button>
                     </p>
                   ))}
                   <p>
-                    Plan labels are proposed prices, not active payment
-                    subscriptions. Payment gateway and invoicing require
-                    production integration.
+                    Prices are illustrative. Automatic payments and tax invoices
+                    are unavailable.
                   </p>
                 </div>
               </div>
@@ -1858,7 +2040,23 @@ export default function WorkspaceApp() {
                     Sign out
                   </a>
                 ) : (
-                  <Button onClick={() => location.reload()}>Leave demo</Button>
+                  <div className="actions">
+                    <Button onClick={() => location.assign("/")}>
+                      Leave demo
+                    </Button>
+                    <Button
+                      onClick={() => {
+                        if (
+                          window.confirm("Clear demo changes in this browser?")
+                        ) {
+                          localStorage.removeItem("pc-demo-v2");
+                          location.reload();
+                        }
+                      }}
+                    >
+                      Reset demo
+                    </Button>
+                  </div>
                 )}
                 <div className="setting-row">
                   <div>
@@ -1944,7 +2142,10 @@ export default function WorkspaceApp() {
                 </p>
                 <div className="actions">
                   <Button kind="white" onClick={addStore}>
-                    <Plus size={18} /> Register your pharmacy
+                    <Plus size={18} />{" "}
+                    {mode === "local"
+                      ? "Add sample pharmacy"
+                      : "Register your pharmacy"}
                   </Button>
                   <Button onClick={() => go("website")}>
                     Explore website preview
@@ -2171,17 +2372,18 @@ export default function WorkspaceApp() {
       {modal === "publish" && (
         <Modal title="Review & publish stock" close={() => setModal(null)}>
           <p>
-            This will replace the public preview snapshot with the current draft
-            profile and {s.inventory.length} medicine records. Verify the
-            information before continuing.
+            {stockOnly
+              ? "Only stock will change. The approved website profile stays as published."
+              : "This publishes your current draft profile and inventory together."}{" "}
+            {mode === "local" ? "This is a local demo." : ""}
           </p>
           <div className="review-summary">
-            <b>{s.profile.name}</b>
+            <b>{reviewed.profile.name}</b>
             <p>
               {s.inventory.length} medicines · {stock} in stock ·{" "}
               {s.inventory.length - stock} out of stock
             </p>
-            {ready(s).map((c) => (
+            {ready(reviewed).map((c) => (
               <p key={c.label}>
                 <AlertTriangle size={15} /> {c.label}
               </p>
@@ -2204,7 +2406,7 @@ export default function WorkspaceApp() {
                 !confirmReview ||
                 busy ||
                 s.status === "Paused" ||
-                ready(s).length > 0
+                ready(reviewed).length > 0
               }
               onClick={performPublish}
             >
@@ -2215,6 +2417,11 @@ export default function WorkspaceApp() {
       )}
       {modal === "notifications" && (
         <Modal title="Notifications" close={() => setModal(null)}>
+          {notices.map((n) => (
+            <p className="pc-alert" key={n.kind}>
+              {n.text}
+            </p>
+          ))}
           <div className="checklist static">
             <div>
               <Clock size={20} />
@@ -2236,8 +2443,9 @@ export default function WorkspaceApp() {
             </div>
           </div>
           <p className="tiny">
-            These notices are calculated when you open the dashboard. External
-            notifications are not scheduled.
+            {mode === "local"
+              ? "Demo reminders appear here only."
+              : "Email delivery depends on your deployment settings."}
           </p>
         </Modal>
       )}

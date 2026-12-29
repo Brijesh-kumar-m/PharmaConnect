@@ -1,8 +1,20 @@
+import { configured } from "../../lib/platform";
+export const dynamic = "force-dynamic";
 export default async function Login({
   searchParams,
 }: {
   searchParams: Promise<{ reason?: string; action?: string }>;
 }) {
+  if (!configured)
+    return (
+      <main className="empty-screen">
+        <h1>PharmaConnect demo</h1>
+        <p>Real account sign-in is disabled in this demo.</p>
+        <a className="btn primary" href="/">
+          Explore sample data
+        </a>
+      </main>
+    );
   const { reason, action } = await searchParams;
   if (action === "out")
     return (

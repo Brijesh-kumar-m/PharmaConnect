@@ -667,3 +667,121 @@
     padding-left: 6px;
   }
 }
+
+.shop-logo img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.pc-intro,
+.pc-plans {
+  padding-block: 54px 20px;
+}
+.landing h2 {
+  margin: 0 0 26px;
+  font-size: clamp(1.5rem, 3vw, 2.1rem);
+  color: var(--deep);
+  letter-spacing: -0.035em;
+}
+.landing h3 {
+  font-size: 1.12rem;
+  color: var(--deep);
+  margin: 0 0 6px;
+}
+.landing :is(.pc-intro, .pc-plans) p {
+  margin: 0;
+  font-size: 0.97rem;
+}
+.pc-cols {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 42px;
+}
+.pc-cols article span {
+  display: inline-flex;
+  padding: 11px;
+  background: var(--wash);
+  color: var(--accent);
+  border-radius: 13px;
+  margin-bottom: 14px;
+}
+.pc-demo {
+  background: var(--faint);
+  border: 1px solid var(--rule);
+  border-radius: 18px;
+  padding: 26px 30px;
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 36px;
+}
+.pc-demo .shop-cta {
+  flex-shrink: 0;
+}
+.pc-plans {
+  padding-block: 48px;
+}
+.pc-plans h2 {
+  margin-bottom: 12px;
+}
+.pc-plans > div {
+  margin-top: 22px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 44px;
+}
+.pc-plans article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+  padding: 18px 0;
+  border-top: 1px solid var(--rule);
+}
+.pc-plans b {
+  font-size: 1rem;
+}
+.pc-plans span {
+  font-size: 0.89rem;
+  color: var(--sub);
+}
+.pc-plans strong {
+  margin-left: auto;
+  color: var(--accent);
+}
+@container pharma (max-width:760px) {
+  .pc-intro,
+  .pc-plans {
+    padding-top: 28px;
+  }
+  .pc-cols,
+  .pc-plans > div {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .pc-cols article {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 4px 15px;
+  }
+  .pc-cols article span {
+    grid-row: span 2;
+    align-self: start;
+  }
+  .pc-demo {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 20px;
+    gap: 14px;
+  }
+  .landing .shop-nav .shop-cta {
+    display: none;
+  }
+}
+@container pharma (max-width:385px) {
+  .landing .shop-actions {
+    gap: 6px;
+  }
+}

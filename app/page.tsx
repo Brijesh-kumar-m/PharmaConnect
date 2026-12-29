@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { baseDomain } from "../lib/platform";
+import { baseDomain, configured } from "../lib/platform";
 import { routeSlug } from "../lib/pharma";
 import StorePage from "./store/[slug]/page";
 import WorkspaceApp from "./workspace-app";
@@ -9,6 +9,6 @@ export default async function Home() {
   return slug ? (
     <StorePage params={Promise.resolve({ slug })} />
   ) : (
-    <WorkspaceApp />
+    <WorkspaceApp demoOnly={!configured} />
   );
 }

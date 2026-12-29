@@ -27,6 +27,7 @@ import {
   findStock,
   currency,
   formatDate,
+  reviewDays,
 } from "../lib/pharma";
 import Shopfront from "./shopfront";
 export default function StoreView({
@@ -59,7 +60,7 @@ export default function StoreView({
     filter(false);
     more(12);
   };
-  const long = Date.now() - Date.parse(date) >= period * 86400000;
+  const long = reviewDays(date, period) <= 0;
   const tagline =
     !p.tagline ||
     /^Your neighbourhood pharmacy\.?$/.test(p.tagline) ||
@@ -74,9 +75,13 @@ export default function StoreView({
     >
       <header className="shop-nav wrap">
         <div className="shop-logo">
-          <span>
-            <Plus strokeWidth={5} size={29} />
-          </span>
+          {p.logo ? (
+            <img src={p.logo} alt="" />
+          ) : (
+            <span>
+              <Plus strokeWidth={5} size={29} />
+            </span>
+          )}
           <b>{p.name}</b>
         </div>
         <nav>
@@ -336,9 +341,7 @@ export default function StoreView({
                 <UserRound />
               )}
               <div>
-                <small>
-                  {t("Registered pharmacist", "पंजीकृत फ़ार्मासिस्ट")}
-                </small>
+                <small>{t("Registered pharmacist", "पंजीकृत फ़ार्मासिस्ट")}</small>
                 {p.pharmacist || "—"}
                 <small>{p.registration}</small>
               </div>
@@ -355,7 +358,8 @@ export default function StoreView({
       </div>
       <footer className="wrap">
         <span>
-          <HeartPulse size={19} /> PharmaConnect
+          <HeartPulse size={19} />{" "}
+          {demo ? <a href="/">PharmaConnect</a> : "PharmaConnect"}
         </span>
         <p>
           {demo ? t("Illustrative data. ", "उदाहरण के लिए डेटा। ") : ""}

@@ -1,0 +1,158 @@
+import { test, expect, type Page } from "@playwright/test";
+const btn = (p: Page, name: string) =>
+  p.getByRole("button", { name, exact: true });
+async function fits(p: Page) {
+  await p.evaluate(() => document.fonts.ready.then(() => true));
+  expect(
+    await p.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+  ).toBeLessThanOrEqual(1);
+}
+async function section(p: Page, name: string) {
+  if (await btn(p, "Open menu").isVisible()) await btn(p, "Open menu").click();
+  await p
+    .locator(".sidebar")
+    .getByRole("button", { name, exact: true })
+    .click();
+  await fits(p);
+}
+async function start(p: Page) {
+  await p.goto("/");
+  await btn(p, "Try dashboard").click();
+  await expect(btn(p, "Exit demo")).toBeVisible();
+  await fits(p);
+}
+test("public landing, sample medicine search, filters and translations", async ({
+  page: p,
+}) => {
+  await p.goto("/");
+  await fits(p);
+  await btn(p, "हिंदी").click();
+  await expect(p.getByText("आपकी फ़ार्मेसी, अब ऑनलाइन।")).toBeVisible();
+  await btn(p, "English").click();
+  await p.getByRole("link", { name: "View sample store" }).click();
+  await expect(p.getByText(/Sample store/)).toBeVisible();
+  await fits(p);
+  await p.getByLabel("Search medicines").fill("glucose");
+  await expect(p.getByText("Glucose powder").first()).toBeVisible();
+  await btn(p, "In stock only").click();
+  await expect(p.getByText("No matching medicines")).toBeVisible();
+  await btn(p, "Clear search").click();
+  await btn(p, "हिंदी").click();
+  await expect(p.getByLabel("दवा खोजें")).toBeVisible();
+  await fits(p);
+});
+test("draft edits and reviewed stock stay local, demo QR downloads", async ({
+  page: p,
+}) => {
+  const errors: string[] = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("request", (r) => {
+    if (r.method() !== "GET" && r.url().includes("/api/")) errors.push(r.url());
+  });
+  await start(p);
+  await section(p, "Medicine inventory");
+  await btn(p, "Add medicine").click();
+  await p.getByLabel("Medicine name").fill("Demo kit");
+  await p.getByLabel("Quantity").fill("18");
+  await btn(p, "Save medicine").click();
+  await expect(p.getByText("Medicine saved to draft inventory")).toBeVisible();
+  await btn(p, "Import Excel / CSV").click();
+  await p.locator('input[type=file][accept*="csv"]').setInputFiles({
+    name: "demo.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("Medicine name,Quantity\nDemo dressing,27\n"),
+  });
+  await p.getByRole("button", { name: /Append 1 item/ }).click();
+  await expect(p.getByText("Imported draft stock")).toBeVisible();
+  await btn(p, "Publish stock").click();
+  await expect(btn(p, "Publish snapshot")).toBeDisabled();
+  await p.locator(".confirm input").check();
+  await btn(p, "Publish snapshot").click();
+  await expect(p.getByText("Stock published", { exact: true })).toBeVisible();
+  await section(p, "My website");
+  const popup = p.waitForEvent("popup");
+  await p.getByRole("link", { name: "Open website" }).click();
+  const preview = await popup;
+  await expect(preview).toHaveURL(/\/demo\/sharma-medical-demo$/);
+  await preview.getByLabel("Search medicines").fill("Demo");
+  for (const item of ["Demo kit", "Demo dressing"])
+    await expect(preview.getByText(item).first()).toBeVisible();
+  await preview.close();
+  await section(p, "QR & signage");
+  await expect(p.locator(".url-field input")).toHaveValue(
+    /\/store\/sample-pharmacy$/,
+  );
+  const download = p.waitForEvent("download");
+  await btn(p, "Download QR PNG").click();
+  expect((await download).suggestedFilename()).toMatch(/-qr.png$/);
+  expect(
+    (await (await p.request.get("/api/public/sample-pharmacy/stock")).json())
+      .items,
+  ).toHaveLength(12);
+  expect(errors).toEqual([]);
+});
+test("demo blocks sign-in, documents, private APIs and reminders", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  await start(page);
+  await section(page, "Drug licence");
+  await expect(page.locator('input[type=file][accept*="pdf"]')).toBeDisabled();
+  await page.goto("/login");
+  await expect(page.getByText(/sign-in is disabled/)).toBeVisible();
+  await expect(page.locator("form")).toHaveCount(0);
+  const r = await request.post("/api/auth", {
+    headers: { origin: baseURL! },
+    form: { action: "register" },
+    maxRedirects: 0,
+  });
+  expect(r.status()).toBe(303);
+  expect(r.headers().location).toContain("reason=setup");
+  expect(
+    (
+      await request.post("/api/auth", {
+        headers: { origin: "https://invalid.example" },
+        form: { action: "register" },
+        maxRedirects: 0,
+      })
+    ).status(),
+  ).toBe(403);
+  expect((await request.get("/api/cron/reminders")).status()).toBe(204);
+  for (const path of [
+    "workspace",
+    "inventory",
+    "document/demo-sharma",
+    "platform",
+  ])
+    expect((await request.get("/api/" + path)).status()).toBe(401);
+  expect(
+    (
+      await request.post("/api/workspace", { data: { action: "create" } })
+    ).status(),
+  ).toBe(401);
+  expect((await request.get("/api/public/private/stock")).status()).toBe(404);
+  const sample = await request.get("/api/public/sample-pharmacy/stock");
+  expect(sample.status()).toBe(200);
+  expect(await sample.text()).not.toMatch(
+    /"(owner|quantity|batch|expiry|ptr|ptc|mrp|document|members|licenceExpiry)"/,
+  );
+});
+
+test("shared dashboard link restores this browser's selection and allows a clean reset", async ({
+  page: p,
+}) => {
+  await p.goto("/demo");
+  await expect(btn(p, "Exit demo")).toBeVisible();
+  if (await btn(p, "Open menu").isVisible()) await btn(p, "Open menu").click();
+  await p.getByLabel("Switch pharmacy").selectOption("demo-o2");
+  await expect(p.getByText("Store switched")).toBeVisible();
+  await p.reload();
+  await expect(p.getByLabel("Switch pharmacy")).toHaveValue("demo-o2");
+  await section(p, "Settings");
+  p.once("dialog", (dialog) => dialog.accept());
+  await btn(p, "Reset demo").click();
+  await expect(p.getByLabel("Switch pharmacy")).toHaveValue("demo-sharma");
+  await btn(p, "Exit demo").click();
+  await expect(btn(p, "Try dashboard")).toBeVisible();
+});

@@ -4,6 +4,7 @@ import {
   uid,
   project,
   profileSchema,
+  slugSchema,
   newStore,
   storeSchema,
   medicineSchema,
@@ -11,6 +12,7 @@ import {
   ruleSchema,
   roleSchema,
   ready,
+  requirements,
   publish,
   validDate,
   ist,
@@ -18,7 +20,13 @@ import {
   type Workspace,
 } from "./pharma";
 export type Query = [string, ...(string | number | null)[]];
+export interface FileVault {
+  upload(path: string, content: string): Promise<void>;
+  sign(path: string, downloadName: string): Promise<string>;
+  remove(path: string): Promise<void>;
+}
 export interface Db {
+  vault?: FileVault;
   all<T>(q: Query): Promise<T[]>;
   batch(rows: Query[]): Promise<number[]>;
 }
@@ -81,12 +89,20 @@ function extras(s: Store, u: Actor, action: string, stamp: string): Query[] {
         json(s.inventory),
       );
   }
-  if (s.published && ["publish", "migrate"].includes(action))
+  if (s.published && ["publish", "stock", "migrate"].includes(action))
     add(
       "INSERT INTO pc_versions(id,store,data,reviewer,published) SELECT ?,?,?,?,?",
       s.published.id,
       s.id,
-      json({ ...s.published, rules: s.rules }),
+      json({
+        ...s.published,
+        rules: s.rules,
+        checks: requirements({
+          ...s,
+          profile: s.published.profile,
+          inventory: s.published.items,
+        }),
+      }),
       u.id,
       s.published.date,
     );
@@ -226,13 +242,14 @@ export async function workspace(db: Db, u: Actor) {
   };
 }
 export async function publicPage(db: Db, slug: string) {
-  const row = await one<{ data: string }>(db, [
-    "SELECT v.data FROM pc_pharmacies p JOIN pc_versions v ON p.live=v.id AND v.store=p.id WHERE p.slug=? AND p.active=1",
+  const row = await one<{ data: string; current_data: string }>(db, [
+    "SELECT v.data,p.data AS current_data FROM pc_pharmacies p JOIN pc_versions v ON p.live=v.id AND v.store=p.id WHERE p.slug=? AND p.active=1",
     slug,
   ]);
   if (!row) return null;
   const snapshot = JSON.parse(row.data);
-  return project(snapshot, snapshot.rules.days, snapshot.rules.prices);
+  const rules = JSON.parse(row.current_data).rules || snapshot.rules;
+  return project(snapshot, rules.days, snapshot.rules.prices && rules.prices);
 }
 export async function change(db: Db, u: Actor, raw: unknown) {
   const b = z
@@ -244,6 +261,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     })
     .parse(raw);
   const { value, action } = b;
+  if (action === "create" || action === "language") await bootstrap(db, u);
   if (action === "language") {
     await db.batch([
       [
@@ -265,7 +283,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
       ...insert(s, u),
       ["UPDATE pc_accounts SET selected=? WHERE id=?", s.id, u.id],
     ]);
-    return;
+    return s.id;
   }
   const row = await one<RecordRow>(db, [
     columns + joins + "WHERE p.id=?",
@@ -279,6 +297,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     "resolve",
     "approve",
     "moderate",
+    "verify",
   ].includes(action);
   if (privileged && !u.admin) deny();
   const s = await hydrate(db, row, u, privileged);
@@ -291,13 +310,11 @@ export async function change(db: Db, u: Actor, raw: unknown) {
   if (b.rev !== row.rev)
     throw new Failure("Store changed. Reload before saving.", 409);
   if (!privileged && s.role !== "Owner") {
-    if (
-      !(
-        (action === "inventory" &&
-          (s.role === "Staff" || s.role === "Publisher")) ||
-        (action === "publish" && s.role === "Publisher")
-      )
-    )
+    if (!(
+      (action === "inventory" &&
+        (s.role === "Staff" || s.role === "Publisher")) ||
+      (["publish", "stock"].includes(action) && s.role === "Publisher")
+    ))
       deny();
     // Do not erase fields withheld from the staff workspace.
     Object.assign(s, JSON.parse(row.data), {
@@ -307,28 +324,76 @@ export async function change(db: Db, u: Actor, raw: unknown) {
   }
   const stamp = uid();
   const more: Query[] = [];
+  let upload: { path: string; content: string; old?: string } | undefined;
   switch (action) {
+    case "verify":
+      s.verification = storeSchema.shape.verification.parse(value);
+      break;
+    case "slug": {
+      if (s.published)
+        throw new Failure("A published QR address is permanent.", 409);
+      const slug = slugSchema.parse(value);
+      if (
+        await one(db, [
+          "SELECT id FROM pc_pharmacies WHERE slug=? AND id<>?",
+          slug,
+          s.id,
+        ])
+      )
+        throw new Failure("Address already in use", 409);
+      s.slug = slug;
+      break;
+    }
     case "profile":
       s.profile = profileSchema.parse(value);
+      s.verification = "Pending";
       break;
     case "inventory":
-      s.inventory = inventorySchema.parse(value);
+      const previous = new Map(s.inventory.map((m) => [m.id, m]));
+      const changedAt = new Date().toISOString();
+      s.inventory = inventorySchema.parse(value).map((m) => {
+        const old = previous.get(m.id);
+        const changed =
+          !old ||
+          Object.keys({ ...old, ...m }).some(
+            (k) =>
+              k !== "updatedAt" &&
+              m[k as keyof typeof m] !== old[k as keyof typeof m],
+          );
+        return {
+          ...m,
+          updatedAt: changed ? changedAt : old.updatedAt || changedAt,
+        };
+      });
+      if (new Set(s.inventory.map((m) => m.id)).size !== s.inventory.length)
+        throw new Failure("Duplicate medicine ID");
       if (duplicate(s.inventory))
         throw new Failure(
           "Duplicate medicine or batch. Edit the existing entry.",
         );
       break;
+    case "stock":
     case "publish":
-      if (
-        value !== true ||
-        s.status !== "Active" ||
-        duplicate(s.inventory) ||
-        ready(s).length
-      )
-        throw new Failure(
-          "Confirm the review and complete the store, licence, pharmacist and stock checklist.",
-        );
-      Object.assign(s, publish(s));
+      {
+        const stockOnly = action === "stock" || s.role === "Publisher";
+        if (stockOnly && !s.published)
+          throw new Failure("The owner must publish the website first.", 403);
+        const reviewed = stockOnly
+          ? { ...s, profile: s.published!.profile }
+          : s;
+        if (
+          value !== true ||
+          s.status !== "Active" ||
+          duplicate(s.inventory) ||
+          ready(reviewed).length
+        )
+          throw new Failure(
+            "Confirm the review and complete the store, licence, pharmacist and stock checklist.",
+          );
+        const next = publish(reviewed);
+        s.published = next.published;
+        s.history = next.history;
+      }
       break;
     case "members":
       s.members = z
@@ -358,11 +423,33 @@ export async function change(db: Db, u: Actor, raw: unknown) {
             ),
         })
         .parse(value);
+      if (
+        doc.content.length > 667000 ||
+        Buffer.byteLength(doc.content.split(",")[1], "base64") > 500000
+      )
+        throw new Failure("Maximum 500 KB");
       s.document = doc.name;
+      s.verification = "Pending";
+      let stored = doc.content;
+      if (db.vault) {
+        const prior = await one<{ content: string }>(db, [
+          "SELECT content FROM pc_documents WHERE store=?",
+          s.id,
+        ]);
+        const path = u.id + "/" + s.id + "/" + uid();
+        upload = {
+          path,
+          content: doc.content,
+          old: prior?.content.startsWith(u.id + "/" + s.id + "/")
+            ? prior.content
+            : undefined,
+        };
+        stored = path;
+      }
       more.push([
         "INSERT INTO pc_documents(store,content) SELECT ?,? WHERE EXISTS(SELECT 1 FROM pc_pharmacies WHERE id=? AND stamp=?) ON CONFLICT(store) DO UPDATE SET content=excluded.content",
         s.id,
-        doc.content,
+        stored,
         s.id,
         stamp,
       ]);
@@ -417,21 +504,36 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     default:
       throw new Failure("Unsupported action");
   }
-  const counts = await db.batch([
-    [
-      "UPDATE pc_pharmacies SET data=?,rev=rev+1,stamp=?,live=?,active=? WHERE id=? AND rev=?",
-      meta(s),
-      stamp,
-      s.published?.id ?? null,
-      +(s.status === "Active"),
-      s.id,
-      row.rev,
-    ],
-    ...extras(s, u, action, stamp),
-    ...more,
-  ]);
-  if (!counts[0])
-    throw new Failure("Store changed. Reload before saving.", 409);
+  if (upload) await db.vault!.upload(upload.path, upload.content);
+  try {
+    const counts = await db.batch([
+      [
+        "UPDATE pc_pharmacies SET slug=?,data=?,rev=rev+1,stamp=?,live=?,active=? WHERE id=? AND rev=?",
+        s.slug,
+        meta(s),
+        stamp,
+        s.published?.id ?? null,
+        +(s.status === "Active"),
+        s.id,
+        row.rev,
+      ],
+      ...extras(s, u, action, stamp),
+      ...more,
+    ]);
+    if (!counts[0])
+      throw new Failure("Store changed. Reload before saving.", 409);
+  } catch (err) {
+    if (upload) await db.vault!.remove(upload.path).catch(() => {});
+    if (
+      action === "slug" &&
+      ["23505", "ERR_SQLITE_ERROR"].includes(
+        (err as { code?: string }).code || "",
+      )
+    )
+      throw new Failure("Address already in use", 409);
+    throw err;
+  }
+  if (upload?.old) await db.vault!.remove(upload.old).catch(() => {});
 }
 export async function readExtra(db: Db, u: Actor, path: string[]) {
   if (path[0] === "platform") {
@@ -441,12 +543,25 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
         "SELECT data,rev FROM pc_pharmacies ORDER BY slug",
       ])
     ).map((r) => {
-      const { id, profile, status, plan, tickets, requested, rules, slug } =
-        JSON.parse(r.data) as Store;
+      const {
+        id,
+        profile,
+        status,
+        plan,
+        tickets,
+        requested,
+        rules,
+        slug,
+        document,
+        verification,
+      } = JSON.parse(r.data) as Store;
       return {
         id,
         slug,
         name: profile.name,
+        licenceExpiry: profile.licenceExpiry,
+        hasDocument: !!document,
+        verification: verification || "Pending",
         type: profile.type,
         status,
         plan,
@@ -467,13 +582,18 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
     ]))
   )
     deny();
-  if (path[0] === "document")
-    return (
-      await one<{ content: string }>(db, [
-        "SELECT content FROM pc_documents WHERE store=?",
-        store,
-      ])
-    )?.content;
+  if (path[0] === "document") {
+    const doc = await one<{ content: string; data: string }>(db, [
+      "SELECT d.content,p.data FROM pc_documents d JOIN pc_pharmacies p ON p.id=d.store WHERE d.store=? AND p.owner=?",
+      store,
+      u.id,
+    ]);
+    if (!doc) return undefined;
+    if (doc.content.startsWith("data:")) return doc.content;
+    if (!db.vault || !doc.content.startsWith(u.id + "/" + store + "/"))
+      return deny();
+    return db.vault.sign(doc.content, JSON.parse(doc.data).document);
+  }
   if (path[0] === "audit")
     return db.all([
       "SELECT event,created FROM pc_audit WHERE store=? ORDER BY created DESC LIMIT 100",

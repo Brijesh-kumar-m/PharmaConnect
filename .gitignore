@@ -6,3 +6,7 @@ node_modules/
 next-env.d.ts
 *.log
 .vercel/
+
+production/supabase/.temp/
+playwright-report/
+test-results/

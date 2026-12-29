@@ -1,4 +1,4 @@
-import { database } from "../../../lib/platform";
+import { database, configured } from "../../../lib/platform";
 import { publicPage } from "../../../lib/service";
 import { project, seed } from "../../../lib/pharma";
 import StoreView from "../../store-view";
@@ -8,7 +8,9 @@ import { cache } from "react";
 const getPage = cache(async (slug: string) =>
   slug === "sample-pharmacy"
     ? project(seed().stores[0].published!)
-    : await publicPage(database(), slug),
+    : configured
+      ? await publicPage(database(), slug)
+      : null,
 );
 export async function generateMetadata({
   params,

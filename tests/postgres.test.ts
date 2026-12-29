@@ -1,3 +1,4 @@
+import { deliver } from "../lib/reminders";
 import { PGlite } from "@electric-sql/pglite";
 import { it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
@@ -59,7 +60,39 @@ it("migrates PostgreSQL, publishes via adapter and enforces row-level security o
       value: true,
     });
     expect((await publicPage(db, s.slug))?.items).toHaveLength(5);
+    const notice = {
+      store: s.id,
+      id: "test-id",
+      text: "example",
+      kind: "due",
+      to: a.email,
+    };
+    let attempts = 0;
+    const send = async () => {
+      attempts++;
+    };
+    await expect(
+      deliver(db, notice, async () => {
+        throw Error("temporary");
+      }),
+    ).rejects.toThrow("temporary");
+    expect(await deliver(db, notice, send)).toBe(true);
+    expect(await deliver(db, notice, send)).toBe(false);
+    expect(attempts).toBe(1);
+    await p.exec(
+      "INSERT INTO medicine_master(name,active) VALUES ('Example reference',true),('Draft reference',false)",
+    );
     await p.exec("SET demo.uid TO 'qa';SET ROLE authenticated;");
+    expect(
+      (await p.query("select * from compliance_checks")).rows.length,
+    ).toBeGreaterThan(0);
+    expect((await p.query("select name from medicine_master")).rows).toEqual([
+      { name: "Example reference" },
+    ]);
+    expect(
+      (await p.query("select * from stock_snapshot_items")).rows.length,
+    ).toBe(17);
+    expect((await p.query("select * from notifications")).rows).toHaveLength(1);
     expect((await p.query("SELECT * FROM pc_inventory")).rows).toHaveLength(5);
     await p.exec("SET demo.uid TO 'other';");
     for (const t of [
@@ -70,6 +103,13 @@ it("migrates PostgreSQL, publishes via adapter and enforces row-level security o
       "pc_members",
       "pc_documents",
       "pc_accounts",
+      "stock_snapshot_items",
+      "compliance_checks",
+      "pharmacies",
+      "notifications",
+      "domains",
+      "inventory",
+      "support_tickets",
     ])
       expect((await p.query("SELECT * FROM " + t)).rows).toHaveLength(0);
     await expect(p.exec("DELETE FROM pc_inventory")).rejects.toThrow();

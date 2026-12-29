@@ -6,64 +6,15 @@ import {
   type Store,
   type Medicine,
 } from "../lib/pharma";
-import { signIn, privatePilot } from "../lib/config";
+
 import { readFile, preview, mapping, templateData } from "../lib/imports";
-import Shopfront from "./shopfront";
-import { Plus } from "lucide-react";
+
 type Commit = (
   action: string,
   value: unknown,
   message?: string,
   target?: { id: string; rev: number },
 ) => Promise<boolean>;
-export function Landing({ local }: { local: () => void }) {
-  return (
-    <main className="shop">
-      <header className="wrap shop-nav">
-        <div className="shop-logo">
-          <span>
-            <Plus strokeWidth={5} />
-          </span>
-          PharmaConnect
-        </div>
-        <a href={signIn} className="shop-cta">
-          Sign in
-        </a>
-      </header>
-      <div className="shop-hero">
-        <div className="wrap shop-flex">
-          <section>
-            <h1>Your pharmacy, online.</h1>
-            <p>
-              Keep your medicine list up to date, share pharmacy details and
-              print a QR for your counter.
-            </p>
-            <div className="shop-actions">
-              <a href={signIn} className="shop-cta">
-                Register pharmacy
-              </a>
-              <a href="/store/sample-pharmacy" className="shop-cta alt">
-                See a sample page
-              </a>
-            </div>
-          </section>
-          <Shopfront name="PharmaConnect" />
-        </div>
-      </div>
-      <footer className="wrap">
-        <p>
-          {privatePilot ? "Private pilot. " : ""}Information service only. No
-          government certification.
-        </p>
-        {["localhost", "127.0.0.1"].includes(location.hostname) && (
-          <button className="shop-cta alt" onClick={local}>
-            Try local demo
-          </button>
-        )}
-      </footer>
-    </main>
-  );
-}
 export function Importer({
   existing,
   apply,
@@ -179,7 +130,7 @@ export function Importer({
             onClick={() => apply(replace ? items : [...existing, ...items])}
           >
             {replace ? "Replace with " : "Append "}
-            {items.length} items
+            {items.length} {items.length === 1 ? "item" : "items"}
           </button>
         </>
       )}
@@ -239,7 +190,12 @@ export function Extras({
     load();
   }, [s.id, s.revision]);
   if (mode === "local")
-    return <p>Sign in to manage permissions, support and private records.</p>;
+    return (
+      <p>
+        Staff invitations, support messages and private records are disabled in
+        this demo.
+      </p>
+    );
   const op = async (r: any, action: string, value: unknown) => {
     if (await commit(action, value, "Record updated", r)) await load();
   };
@@ -354,6 +310,24 @@ export function Extras({
               <summary>
                 {r.name} · {r.type} · {r.plan} · {r.status}
               </summary>
+              <p>
+                Licence expiry {r.licenceExpiry || "missing"} · Document{" "}
+                {r.hasDocument ? "on file" : "missing"}
+              </p>
+              <label className="field">
+                Internal review
+                <select
+                  value={r.verification}
+                  onChange={(e) => op(r, "verify", e.target.value)}
+                >
+                  <option>Pending</option>
+                  <option>Reviewed</option>
+                  <option>Changes requested</option>
+                </select>
+              </label>
+              <p className="tiny">
+                Private documents are available to the owner only.
+              </p>
               <div className="stack-actions">
                 <button
                   className="btn outline"

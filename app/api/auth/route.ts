@@ -1,17 +1,25 @@
 import { NextResponse } from "next/server";
-import { authentication, cookieName } from "../../../lib/platform";
+import { appOrigin } from "../../../lib/origin";
+import { authentication, cookieName, configured } from "../../../lib/platform";
 const go = (url: string) =>
   new NextResponse(null, {
     status: 303,
     headers: { Location: url, "Cache-Control": "no-store" },
   });
 export async function POST(req: Request) {
-  const current = new URL(req.url);
   if (
-    req.headers.get("origin") !== current.origin ||
+    req.headers.get("origin") !== appOrigin(req) ||
     req.headers.get("sec-fetch-site") === "cross-site"
   )
     return new Response("Invalid request", { status: 403 });
+  if (!configured) return go("/login?reason=setup");
+  if (
+    Number(req.headers.get("content-length") || 0) > 8192 ||
+    !req.headers
+      .get("content-type")
+      ?.startsWith("application/x-www-form-urlencoded")
+  )
+    return new Response("Invalid sign-in request", { status: 400 });
   const form = await req.formData(),
     action = form.get("action");
   if (action === "out") {

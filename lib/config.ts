@@ -1,1 +1,3 @@
-export const privatePilot=false, signIn="/login",signOut="/login?action=out"
+export const privatePilot = false,
+  signIn = "/login",
+  signOut = "/login?action=out";

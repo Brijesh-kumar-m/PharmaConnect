@@ -7,6 +7,9 @@ import {
   readExtra,
   Failure,
 } from "./service";
+import { routes, resource } from "./resources";
+import { appOrigin } from "./origin";
+import { seed, project } from "./pharma";
 import { ZodError } from "zod";
 const json = (body: unknown, status = 200) =>
   Response.json(body, {
@@ -24,23 +27,36 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
       req.method === "GET" &&
       path[0] === "public" &&
       path[1] &&
-      path[2] === "stock"
+      path[2] === "stock" &&
+      path.length === 3
     ) {
-      const page = await publicPage(db, path[1]);
+      const page =
+        path[1] === "sample-pharmacy"
+          ? project(seed().stores[0].published!)
+          : await publicPage(db, path[1]);
       return page ? json(page) : json({ error: "Unavailable" }, 404);
     }
     if (!u) return json({ error: "Sign in required" }, 401);
-    if (req.method === "POST" && path[0] === "workspace") {
+    const rest = routes.has(path[0]);
+    if (rest && req.method === "GET")
+      return json(await resource(db, u, req, path, null));
+    if (
+      (req.method === "POST" && path.length === 1 && path[0] === "workspace") ||
+      (rest && ["POST", "PATCH", "DELETE"].includes(req.method))
+    ) {
       const origin = req.headers.get("origin");
       if (
-        (origin && origin !== url.origin) ||
+        (origin && origin !== appOrigin(req)) ||
         req.headers.get("sec-fetch-site") === "cross-site"
       )
         return json({ error: "Invalid origin" }, 403);
       if (req.headers.get("content-type")?.split(";")[0] !== "application/json")
         return json({ error: "JSON required" }, 415);
+      if (Number(req.headers.get("content-length") || 0) > 2000000)
+        return json({ error: "Too large" }, 413);
       const text = await req.text();
-      if (text.length > 2000000) return json({ error: "Too large" }, 413);
+      if (Buffer.byteLength(text) > 2000000)
+        return json({ error: "Too large" }, 413);
       const minute = Math.floor(Date.now() / 60000);
       const [row] = await db.all<{ hits: number }>([
         "INSERT INTO pc_limits(id,hits,minute) VALUES(?,1,?) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN pc_limits.minute=excluded.minute THEN pc_limits.hits+1 ELSE 1 END,minute=excluded.minute RETURNING hits",
@@ -54,6 +70,7 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
       } catch {
         return json({ error: "Invalid JSON" }, 400);
       }
+      if (rest) return json(await resource(db, u, req, path, data));
       await change(db, u, data);
     } else if (req.method !== "GET")
       return json({ error: "Method not allowed" }, 405);
