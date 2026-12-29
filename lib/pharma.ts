@@ -1,4 +1,9 @@
-import { designIds, displayDesign, professional } from "./designs.ts";
+import {
+  counterLimits,
+  designIds,
+  displayDesign,
+  professional,
+} from "./designs.ts";
 import { z } from "zod";
 const short = z.string().trim().max(250);
 const money = z.number().finite().nonnegative().max(10000000);
@@ -50,7 +55,7 @@ export const profileSchema = z.object({
         hours: z.string().trim().min(1).max(70),
       }),
     )
-    .max(4)
+    .max(counterLimits.Hospital)
     .optional(),
   design: z.enum(designIds).optional(),
 });
@@ -272,14 +277,7 @@ export const requirements = (s: Store) => [
           label: "Hospital price fields entered",
           done:
             s.inventory.length > 0 &&
-            s.inventory.every(
-              (m) =>
-                m.brand &&
-                m.generic &&
-                m.manufacturer &&
-                m.ptc > 0 &&
-                m.ptr > 0,
-            ),
+            s.inventory.every((m) => !missingPriceFields(m).length),
           required: true,
           tab: "inventory",
         },
@@ -489,8 +487,11 @@ export function project(
   period = 7,
   prices = true,
   pro = false,
+  hospitalTools = false,
 ) {
   const { date, profile: p, items } = snapshot;
+  const directory = pro && hospitalTools && p.type === "Hospital";
+  const limit = directory ? counterLimits.Hospital : counterLimits.Professional;
   const {
     name,
     type,
@@ -516,11 +517,14 @@ export function project(
         : {}),
       ...(pro && p.counters?.length
         ? {
-            counters: p.counters.map(({ name, location, hours }) => ({
-              name,
-              location,
-              hours,
-            })),
+            ...(directory ? { counterSearch: true } : {}),
+            counters: p.counters
+              .slice(0, limit)
+              .map(({ name, location, hours }) => ({
+                name,
+                location,
+                hours,
+              })),
           }
         : {}),
       logo: p.logo || "",
@@ -713,4 +717,15 @@ export function alerts(s: Store, now = Date.now()) {
       text: count + " expired stock item(s) excluded from availability",
     });
   return messages;
+}
+
+// Treat these as checks for missing disclosure fields, not a judgement about regulated prices.
+export function missingPriceFields(m: Medicine) {
+  const missing: string[] = [];
+  if (!m.brand.trim()) missing.push("Brand");
+  if (!m.generic.trim()) missing.push("Generic");
+  if (!m.manufacturer.trim()) missing.push("Manufacturer");
+  if (!(m.ptr > 0)) missing.push("PTR");
+  if (!(m.ptc > 0)) missing.push("PTC");
+  return missing;
 }

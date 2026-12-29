@@ -70,7 +70,7 @@
 }
 .ops-stats {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 12px;
 }
 .ops-stats button,
@@ -245,7 +245,7 @@
 .ops-readiness li {
   margin-top: 8px;
 }
-@media (max-width: 920px) {
+@media (max-width: 1030px) {
   .ops-stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

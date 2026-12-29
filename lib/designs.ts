@@ -166,14 +166,29 @@ export function displayDesign(
 ) {
   return design && available(kind, design, pro) ? design : fallback(kind);
 }
-export function professional(
-  s: { plan: string; planUntil?: string },
-  now = Date.now(),
-) {
-  return (
+export const plans = ["Basic", "Professional", "Hospital"] as const;
+export type Plan = (typeof plans)[number];
+export const rates: Record<Plan, number> = {
+  Basic: 199,
+  Professional: 399,
+  Hospital: 799,
+};
+export const counterLimits: Record<Plan, number> = {
+  Basic: 0,
+  Professional: 4,
+  Hospital: 12,
+};
+type Subscription = { plan: string; planUntil?: string };
+export function activePlan(s: Subscription, now = Date.now()): Plan {
+  if (
     (s.plan === "Professional" || s.plan === "Hospital") &&
-    !!s.planUntil &&
+    s.planUntil &&
     Date.parse(s.planUntil) > now
-  );
+  )
+    return s.plan;
+  return "Basic";
+}
+export function professional(s: Subscription, now = Date.now()) {
+  return activePlan(s, now) !== "Basic";
 }
 export const subscriptionDays = 30;

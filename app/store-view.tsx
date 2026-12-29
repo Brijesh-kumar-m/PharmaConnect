@@ -50,6 +50,7 @@ export default function StoreView({
   hindi?: boolean;
 }) {
   const [hi, lang] = useState(hindi),
+    [desk, findDesk] = useState(""),
     [term, search] = useState(""),
     [only, filter] = useState(false),
     [form, select] = useState(""),
@@ -65,6 +66,38 @@ export default function StoreView({
     list.sort((a, b) => a.name.localeCompare(b.name, hi ? "hi" : "en"));
   const banner = hi ? p.noticeHi || p.notice : p.notice || p.noticeHi;
   const counters = p.counters || [];
+  const searchable = p.counterSearch && counters.length > 0;
+  const visible = searchable
+    ? counters.filter((c) =>
+        (c.name + " " + c.location)
+          .toLowerCase()
+          .includes(desk.trim().toLowerCase()),
+      )
+    : counters;
+  const deskSearch = searchable ? (
+    <label className="pc-desk-search">
+      <Search size={16} />
+      <input
+        type="search"
+        value={desk}
+        onChange={(e) => findDesk(e.target.value)}
+        aria-label={t("Search counters", "काउंटर खोजें")}
+        placeholder={t("Counter name or floor", "नाम या मंज़िल")}
+      />
+      <span aria-live="polite">
+        {visible.length}/{counters.length}
+      </span>
+    </label>
+  ) : null;
+  const emptyDesks =
+    searchable && !visible.length ? (
+      <p className="pc-no-desk">
+        {t(
+          "No matching counters. Try a different floor.",
+          "कोई काउंटर नहीं मिला। दूसरी मंज़िल खोजें।",
+        )}
+      </p>
+    ) : null;
   const count = items.filter((m) => m.available).length;
   const prefix = useId();
   const stockId = embedded ? prefix + "-stock" : "stock";
@@ -374,13 +407,15 @@ export default function StoreView({
                 <Clock3 size={18} />
                 {t("Counter hours", "काउंटर का समय")}
               </h3>
+              {deskSearch}
+              {emptyDesks}
               {(counters.length
-                ? counters
+                ? visible
                 : [{ name: detailTitle, location: address, hours: p.hours }]
               ).map((c, i) => (
                 <div key={i}>
                   <span>
-                    {c.name}
+                    <strong>{c.name}</strong>
                     <small>{c.location}</small>
                   </span>
                   <b>{c.hours || "—"}</b>
@@ -497,8 +532,10 @@ export default function StoreView({
               ? t("Pharmacy counters", "फ़ार्मेसी काउंटर")
               : t("Services & hours", "सेवाएँ और समय")}
           </h2>
+          {deskSearch}
+          {emptyDesks}
           <div>
-            {counters.map((c, i) => (
+            {visible.map((c, i) => (
               <article key={i}>
                 <b>{c.name}</b>
                 <small>

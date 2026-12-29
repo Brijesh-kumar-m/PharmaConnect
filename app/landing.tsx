@@ -13,7 +13,7 @@ import {
 import PlanComparison from "./plan-comparison";
 import { signIn } from "../lib/config";
 import DesignPicker, { example, Miniature } from "./design-picker";
-import type { Kind } from "../lib/designs";
+import type { Plan, Kind } from "../lib/designs";
 
 export function Landing({
   local,
@@ -27,6 +27,16 @@ export function Landing({
   pricing?: boolean;
 }) {
   const [hi, set] = useState(false);
+  const [view, show] = useState<{ plan?: Plan; revision: number }>({
+    revision: 0,
+  });
+  const explore = (plan: Plan) => {
+    if (plan === "Hospital") setKind("Hospital");
+    show((v) => ({ plan, revision: v.revision + 1 }));
+    requestAnimationFrame(() =>
+      document.getElementById("templates")?.scrollIntoView({ block: "start" }),
+    );
+  };
   const [kind, setKind] = useState<Kind>("Retail");
   const t = (en: string, h: string) => (hi ? h : en);
   const page = example(kind);
@@ -35,7 +45,10 @@ export function Landing({
       <button
         type="button"
         aria-pressed={kind === "Retail"}
-        onClick={() => setKind("Retail")}
+        onClick={() => {
+          setKind("Retail");
+          show({ revision: 0 });
+        }}
       >
         <Store size={16} />
         {t("Medical store", "मेडिकल स्टोर")}
@@ -43,7 +56,10 @@ export function Landing({
       <button
         type="button"
         aria-pressed={kind === "Hospital"}
-        onClick={() => setKind("Hospital")}
+        onClick={() => {
+          setKind("Hospital");
+          show({ revision: 0 });
+        }}
       >
         <Building2 size={16} />
         {t("Hospital", "अस्पताल")}
@@ -61,7 +77,21 @@ export function Landing({
         </div>
         {picker}
       </div>
-      <DesignPicker key={kind} page={page} hi={hi} />
+      {view.plan === "Hospital" && (
+        <p className="pc-collection-hint">
+          {t(
+            "Hospital plan preview · Open any design and search for a counter or floor.",
+            "Hospital प्लान प्रीव्यू · कोई भी डिज़ाइन खोलकर काउंटर या मंज़िल खोजें।",
+          )}
+        </p>
+      )}
+      <DesignPicker
+        key={kind + view.revision}
+        initialTier={view.plan === "Basic" ? "Basic" : "All"}
+        hospitalPreview={view.plan === "Hospital"}
+        page={page}
+        hi={hi}
+      />
       <p className="pc-gallery-note">
         {t(
           "Previews use illustrative content. Your website shows only the information you publish.",
@@ -228,13 +258,7 @@ export function Landing({
         </>
       )}
       <div className="wrap pc-price-wrap">
-        <PlanComparison hi={hi} />
-        <a className="shop-cta" href={pricing ? "#templates" : "/pricing"}>
-          {pricing
-            ? t("Explore templates", "टेम्पलेट देखें")
-            : t("Pricing details", "कीमतें देखें")}
-          <ArrowRight size={17} />
-        </a>
+        <PlanComparison hi={hi} explore={explore} />
       </div>
       {pricing && gallery}
       <footer className="wrap">

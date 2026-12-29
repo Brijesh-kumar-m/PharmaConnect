@@ -15,7 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { api } from "../extras";
-import { professional, subscriptionDays } from "../../lib/designs";
+import { activePlan, professional, subscriptionDays } from "../../lib/designs";
 import { formatDate, ist, type Store } from "../../lib/pharma";
 import { signOut } from "../../lib/config";
 type Row = Pick<
@@ -56,7 +56,7 @@ const reviewDue = (r: Row) =>
 const queues = [
   ["All pharmacies", Building2, (_: Row) => true],
   ["Live sites", Globe, (r: Row) => state(r) === "Live"],
-  ["Professional", Crown, (r: Row) => professional(r)],
+  ["Professional", Crown, (r: Row) => activePlan(r) === "Professional"],
   ["Plan requests", Activity, (r: Row) => !!r.requested],
   [
     "Review needed",
@@ -64,6 +64,7 @@ const queues = [
     (r: Row) => r.verification !== "Reviewed" || reviewDue(r),
   ],
   ["Need support", CircleHelp, (r: Row) => openTickets(r).length > 0],
+  ["Hospital plan", Building2, (r: Row) => activePlan(r) === "Hospital"],
 ] as const;
 export default function Console({ testing }: { testing: boolean }) {
   const [rows, setRows] = useState<Row[] | null>(null),
@@ -251,7 +252,7 @@ export default function Console({ testing }: { testing: boolean }) {
                   </small>
                 </span>
                 <span>
-                  {professional(r) ? "Professional" : "Basic"}
+                  {activePlan(r)}
                   <small>
                     {r.requested
                       ? "Requested " + r.requested
@@ -274,28 +275,45 @@ export default function Console({ testing }: { testing: boolean }) {
                   <section className="ops-request">
                     <h3>Plan request · {r.requested}</h3>
                     <p>
-                      {r.requested === "Professional"
-                        ? "Add 30 days to the current term or begin a new term today."
-                        : "Switch to Basic immediately. Premium blocks will disappear from the public website."}
+                      {r.requested === "Basic"
+                        ? "Switch to Basic now. Premium features will be hidden."
+                        : r.requested === activePlan(r)
+                          ? "Extend this plan by 30 days."
+                          : r.requested === "Professional" &&
+                              activePlan(r) === "Hospital"
+                            ? "Start a new 30-day Professional term. Only the first four counters will be visible. Counter search and price review will be disabled."
+                            : "Begin a new 30-day " +
+                              r.requested +
+                              " term immediately."}
                     </p>
                     <div className="actions">
                       <button
                         className="btn primary"
                         onClick={() => {
+                          const downgrade =
+                            r.requested === "Basic" ||
+                            (activePlan(r) === "Hospital" &&
+                              r.requested === "Professional");
                           if (
-                            r.requested === "Professional" ||
+                            !downgrade ||
                             confirm(
-                              "Switch " + r.name + " to Basic immediately?",
+                              "Switch " +
+                                r.name +
+                                " to " +
+                                r.requested +
+                                " immediately?",
                             )
                           )
                             op(r, "approve", true);
                         }}
                       >
-                        {r.requested === "Professional"
-                          ? "Approve Professional for " +
+                        {r.requested === "Basic"
+                          ? "Approve downgrade"
+                          : "Approve " +
+                            r.requested +
+                            " for " +
                             subscriptionDays +
-                            " days"
-                          : "Approve downgrade"}
+                            " days"}
                       </button>
                       <form
                         className="actions"

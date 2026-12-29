@@ -1,5 +1,5 @@
 import { personalMode } from "./access";
-import { stockReport } from "./stock-report";
+import { priceReview, stockReport } from "./stock-report";
 import { z } from "zod";
 import {
   uid,
@@ -21,6 +21,9 @@ import {
   type Workspace,
 } from "./pharma";
 import {
+  activePlan,
+  counterLimits,
+  plans,
   available,
   displayDesign,
   professional,
@@ -218,6 +221,11 @@ async function hydrate(db: Db, row: RecordRow, u: Actor, privileged = false) {
       s.published.profile.design,
       professional(s),
     );
+  if (activePlan(s) === "Professional") {
+    for (const p of [s.profile, s.published?.profile])
+      if (p?.counters)
+        p.counters = p.counters.slice(0, counterLimits.Professional);
+  }
   if (!professional(s)) {
     for (const p of [s.profile, s.published?.profile])
       if (p) {
@@ -279,9 +287,16 @@ export async function publicPage(db: Db, slug: string) {
     rules.days,
     snapshot.rules.prices && rules.prices,
     professional(current),
+    activePlan(current) === "Hospital",
   );
 }
 function checkDesign(s: Store) {
+  const plan = activePlan(s);
+  if ((s.profile.counters?.length ?? 0) > counterLimits[plan])
+    throw new Failure(
+      "This plan allows up to " + counterLimits[plan] + " service counters.",
+      403,
+    );
   if (
     !professional(s) &&
     (s.profile.notice || s.profile.noticeHi || s.profile.counters?.length)
@@ -395,6 +410,14 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     }
     case "profile":
       s.profile = profileSchema.parse(value);
+      if (
+        s.profile.type !== "Hospital" &&
+        (activePlan(s) === "Hospital" || s.requested === "Hospital")
+      )
+        throw new Failure(
+          "Cancel the Hospital request or switch plans before changing pharmacy type.",
+          403,
+        );
       checkDesign(s);
       s.verification = "Pending";
       break;
@@ -534,7 +557,9 @@ export async function change(db: Db, u: Actor, raw: unknown) {
       break;
     case "request":
       delete s.declineReason;
-      s.requested = z.enum(["Basic", "Professional", ""]).parse(value);
+      s.requested = z.enum([...plans, ""]).parse(value);
+      if (s.requested === "Hospital" && s.profile.type !== "Hospital")
+        throw new Failure("Hospital plan requires a hospital pharmacy.", 403);
       if (s.requested === "Basic" && !professional(s))
         throw new Failure("Basic is already active.");
       break;
@@ -546,19 +571,18 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     case "approve":
       if (!s.requested) throw new Failure("No pending request");
       if (value !== true) throw new Failure("Confirm the plan change.");
-      s.plan = z.enum(["Basic", "Professional"]).parse(s.requested);
-      if (s.plan === "Professional") {
-        const start = professional(s) ? Date.parse(s.planUntil!) : Date.now();
+      const nextPlan = z.enum(plans).parse(s.requested);
+      if (nextPlan === "Hospital" && s.profile.type !== "Hospital")
+        throw new Failure("Hospital plan requires a hospital pharmacy.", 403);
+      const renewing = activePlan(s) === nextPlan;
+      s.plan = nextPlan;
+      if (nextPlan !== "Basic") {
+        const start = renewing ? Date.parse(s.planUntil!) : Date.now();
         s.planUntil = new Date(
           start + subscriptionDays * 86400000,
         ).toISOString();
       } else {
         delete s.planUntil;
-        s.profile.design = displayDesign(
-          s.profile.type,
-          s.profile.design,
-          false,
-        );
       }
       s.requested = "";
       break;
@@ -599,7 +623,12 @@ export async function change(db: Db, u: Actor, raw: unknown) {
       [
         "UPDATE pc_pharmacies SET slug=?,data=?,rev=rev+1,stamp=?,live=?,active=? WHERE id=? AND rev=?",
         s.slug,
-        meta(s),
+        // A restricted view of the counters must not overwrite the stored draft on unrelated edits.
+        meta(
+          action === "profile"
+            ? s
+            : { ...s, profile: JSON.parse(row.data).profile },
+        ),
         stamp,
         s.published?.id ?? null,
         +(s.status === "Active"),
@@ -680,7 +709,7 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
     ]))
   )
     deny();
-  if (path[0] === "replenishment") {
+  if (path[0] === "replenishment" || path[0] === "price-review") {
     const row = await one<RecordRow>(db, [
       columns + joins + "WHERE p.id=? AND p.owner=?",
       u.email,
@@ -689,6 +718,15 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
     ]);
     if (!row || !professional(JSON.parse(row.data)))
       throw new Failure("Professional owner access required.", 403);
+    if (path[0] === "price-review") {
+      const current = JSON.parse(row.data) as Store;
+      if (
+        current.profile.type !== "Hospital" ||
+        activePlan(current) !== "Hospital"
+      )
+        throw new Failure("Hospital plan and owner access required.", 403);
+      return priceReview((await hydrate(db, row, u)).inventory);
+    }
     const threshold = z.coerce
       .number()
       .int()

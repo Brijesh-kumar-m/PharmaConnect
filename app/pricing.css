@@ -1,0 +1,412 @@
+.pc-price-wrap {
+  padding-block: 48px 70px;
+}
+.pc-pricing {
+  color: #143934;
+  font-family: "Manrope Variable", system-ui, sans-serif;
+  container: pricing/inline-size;
+  min-width: 0;
+  width: 100%;
+  margin: 0 auto 24px;
+  scroll-margin-top: 20px;
+}
+.pc-price-title {
+  margin: auto;
+  text-align: center;
+  max-width: 780px;
+}
+.pc-price-title > span {
+  font-size: 12px;
+  letter-spacing: 0.15em;
+  color: #087462;
+  font-weight: 850;
+  text-transform: uppercase;
+}
+.pc-pricing .pc-price-title h2 {
+  font-size: clamp(32px, 4.6cqw, 55px);
+  line-height: 1.13;
+  letter-spacing: -0.052em;
+  color: #113e38;
+  margin: 12px auto 14px;
+  font-weight: 820;
+  text-wrap: balance;
+}
+.pc-price-title p,
+.pc-pricing .pc-matrix p {
+  font-size: 16px;
+  line-height: 1.65;
+  color: #4e6966;
+  margin: 0 auto 24px;
+  text-wrap: balance;
+}
+.pc-price-meta,
+.pc-price-meta span,
+.pc-offer-body button,
+.pc-offer-body li,
+.pc-rate {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.pc-price-meta {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  margin: 0 auto 30px;
+  color: #50716c;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 650;
+}
+.pc-price-meta span:first-child {
+  background: #e5f7ec;
+  color: #04624f;
+  border-radius: 32px;
+  padding: 7px 13px;
+  font-weight: 800;
+}
+.pc-price-meta svg,
+.pc-offer-body svg {
+  flex: none;
+}
+.pc-offers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(14px, 1.85cqw, 24px);
+  align-items: stretch;
+}
+.pc-offer {
+  --ink: #124c45;
+  --edge: #d0e6df;
+  --top: #e8f6ed;
+  --frame: #218375;
+  --face: #fffcf1;
+  --outer: #bbebcf;
+  --glass: #9cd9ce;
+  --sky: #d2efe3;
+  --leafy: #7ac89e;
+  --action: #ecf7f3;
+  --text: #0a6657;
+  --tick: #11735e;
+  border: 1px solid var(--edge);
+  background: white;
+  border-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  box-shadow: 0 8px 22px #0c4d3e08;
+}
+.pc-offer[data-package="Professional"] {
+  --top: #0e4d44;
+  --ink: #fff;
+  --edge: #167162;
+  --frame: #a3edc6;
+  --sky: #175e52;
+  --glass: #267769;
+  --outer: #287868;
+  --face: #13594e;
+  --leafy: #2d816a;
+  --action: #0b705e;
+  --text: white;
+  box-shadow: 0 11px 24px #07695018;
+}
+.pc-offer[data-package="Hospital"] {
+  --ink: #1e3b78;
+  --top: #eaf1ff;
+  --frame: #4069ae;
+  --face: white;
+  --outer: #cce0fc;
+  --glass: #95b8ec;
+  --leafy: #8ec9c3;
+  --sky: #d3e4ff;
+  --edge: #d6e3fb;
+  --action: #eaf2ff;
+  --text: #234f98;
+  --tick: #355fa8;
+}
+.pc-offer[data-current="true"] {
+  outline: 2px solid var(--frame);
+  outline-offset: 2px;
+}
+.pc-offer-top {
+  color: var(--ink);
+  background: var(--top);
+  position: relative;
+  padding: clamp(18px, 2.2cqw, 30px);
+  isolation: isolate;
+}
+.pc-offer-top .pc-building {
+  position: absolute;
+  width: 42%;
+  right: 0;
+  bottom: 11px;
+  z-index: -1;
+}
+.pc-pricing .pc-offer-top h3 {
+  font-size: clamp(21px, 2.1cqw, 26px);
+  letter-spacing: -0.035em;
+  margin: 0 0 21px;
+  line-height: 1.16;
+  color: inherit;
+  font-weight: 820;
+}
+.pc-rate {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 6px;
+}
+.pc-rate b {
+  font-size: clamp(34px, 3.9cqw, 48px);
+  line-height: 1;
+  letter-spacing: -0.06em;
+  font-weight: 820;
+}
+.pc-rate span {
+  font-size: 13px;
+  opacity: 0.87;
+  font-weight: 650;
+}
+.pc-offer-body {
+  padding: clamp(17px, 2.05cqw, 25px);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.pc-offer-body > strong {
+  font-size: clamp(15px, 1.5cqw, 18px);
+  letter-spacing: -0.02em;
+  line-height: 1.35;
+}
+.pc-offer-body ul {
+  margin: 18px 0 24px;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+  list-style: none;
+}
+.pc-offer-body li {
+  align-items: flex-start;
+  color: #425e60;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.48;
+}
+.pc-offer-body li svg {
+  color: var(--tick);
+  margin-top: 2px;
+}
+.pc-pricing .pc-offer-body button {
+  border: none;
+  background: var(--action);
+  border-radius: 12px;
+  padding: 13px 12px;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 800;
+  color: var(--text);
+  min-height: 46px;
+  width: 100%;
+  margin-top: auto;
+}
+.pc-pricing .pc-offer-body button:enabled:hover {
+  filter: brightness(0.94);
+}
+.pc-pricing .pc-offer-body button:disabled {
+  cursor: default;
+  opacity: 1;
+  color: #486260;
+  background: #eef3f2;
+}
+.pc-pricing .pc-offer-body p {
+  font-size: 13px;
+  color: #376963;
+  font-weight: 700;
+  margin: 0 0 12px;
+}
+.pc-matrix {
+  max-width: 980px;
+  margin: 56px auto 0;
+}
+.pc-pricing .pc-matrix h3 {
+  font-size: clamp(24px, 3.25cqw, 36px);
+  font-weight: 800;
+  text-align: center;
+  letter-spacing: -0.04em;
+  margin: 0 0 22px;
+}
+.pc-matrix table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid #dce8e4;
+  background: white;
+}
+.pc-pricing .pc-matrix :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid #e2ece9;
+  padding: 14px 12px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 650;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+  color: #254a48;
+}
+.pc-pricing .pc-matrix th:first-child {
+  text-align: left;
+  width: 42%;
+  padding-left: 22px;
+}
+.pc-pricing .pc-matrix tbody tr:last-child > * {
+  border-bottom: none;
+}
+.pc-pricing .pc-matrix thead th {
+  background: #f0f6f4;
+  font-size: 15px;
+  font-weight: 800;
+}
+.pc-pricing .pc-matrix thead th:nth-child(3) {
+  background: #104e44;
+  color: white;
+}
+.pc-pricing .pc-matrix thead th:last-child {
+  background: #e9f1ff;
+  color: #1e4079;
+}
+.pc-matrix thead th span {
+  display: block;
+  font-size: 13px;
+  margin-top: 4px;
+}
+.pc-matrix tbody td:nth-child(3) {
+  background: #f2faf6;
+}
+.pc-matrix tbody td:last-child {
+  background: #f5f9ff;
+}
+.pc-matrix svg {
+  color: #09725b;
+  vertical-align: middle;
+}
+.pc-matrix td:last-child svg {
+  color: #275799;
+}
+.pc-matrix svg.lucide-minus {
+  color: #879fa2;
+}
+.pc-pricing .pc-matrix p {
+  margin: 18px auto 0;
+  font-size: 14px;
+  text-align: center;
+}
+.pc-pricing:lang(hi)
+  :is(
+    .pc-price-title h2,
+    .pc-price-title > span,
+    .pc-matrix h3,
+    .pc-offer-body > strong
+  ) {
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+.pc-pricing[data-workspace="true"] .pc-matrix {
+  margin: 28px auto 0;
+}
+.pc-pricing[data-workspace="true"] .pc-price-meta {
+  margin-bottom: 18px;
+  justify-content: flex-start;
+}
+@container pricing (max-width:760px) {
+  .pc-offers {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 550px;
+    margin: auto;
+    gap: 20px;
+  }
+  .pc-offer-top {
+    padding: 22px;
+  }
+  .pc-offer-top .pc-building {
+    width: min(44%, 183px);
+    right: 3%;
+  }
+  .pc-pricing .pc-offer-top h3 {
+    font-size: 23px;
+    margin: 0 0 14px;
+  }
+  .pc-offer-body {
+    padding: 21px;
+  }
+  .pc-offer-body ul {
+    gap: 9px;
+    margin: 15px 0 19px;
+  }
+  .pc-price-meta {
+    font-size: 12px;
+    text-align: center;
+  }
+  .pc-price-title p {
+    font-size: 15px;
+  }
+  .pc-pricing .pc-matrix :is(th, td) {
+    padding: 12px 6px;
+    font-size: 13px;
+  }
+  .pc-pricing .pc-matrix thead th {
+    font-size: 12px;
+  }
+  .pc-pricing .pc-matrix th:first-child {
+    width: 34%;
+    padding-left: 12px;
+  }
+}
+@container pricing (max-width:530px) {
+  .pc-matrix table,
+  .pc-matrix tbody,
+  .pc-matrix thead {
+    display: block;
+  }
+  .pc-matrix tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pc-pricing .pc-matrix thead th:first-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .pc-pricing .pc-matrix thead th {
+    font-size: clamp(11px, 3.2cqw, 14px);
+    padding: 10px 0;
+  }
+  .pc-pricing .pc-matrix tbody th:first-child {
+    width: 100%;
+    text-align: center;
+    grid-column: 1/-1;
+    padding: 11px 8px;
+    border-bottom: none;
+  }
+  .pc-pricing .pc-matrix td {
+    padding: 6px;
+  }
+  .pc-pricing .pc-price-title h2 {
+    font-size: 30px;
+  }
+  .pc-price-meta span {
+    justify-content: center;
+  }
+  .pc-matrix {
+    margin-top: 32px;
+  }
+}

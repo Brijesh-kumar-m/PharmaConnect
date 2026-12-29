@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import "./designs.css";
 import "./collection.css";
+import "./pricing.css";
 export const metadata: Metadata = {
   title: "PharmaConnect — Pharmacy workspace",
   description:

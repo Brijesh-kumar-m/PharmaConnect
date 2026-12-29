@@ -806,3 +806,152 @@ it("refuses manual payment recording in personal testing", async () => {
     else process.env.PERSONAL_TEST_ONLY = mode;
   }
 });
+
+it("rejects Hospital requests from retail and checks role and eligibility on approval", async () => {
+  await expect(action("request", "Hospital")).rejects.toMatchObject({
+    status: 403,
+  });
+  await action(
+    "create",
+    { ...emptyProfile, name: "Test hospital", type: "Hospital" },
+    other,
+  );
+  const store = async () => (await workspace(db, other)).stores[0];
+  const initial = await store();
+  await action("request", "Hospital", other, initial);
+  const pending = await store();
+  expect(pending.plan).toBe("Basic");
+  await expect(action("approve", true, other, pending)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    action(
+      "profile",
+      { ...pending.profile, type: "Retail", design: "local" },
+      other,
+      pending,
+    ),
+  ).rejects.toMatchObject({ status: 403 });
+  await action("approve", true, u, pending);
+  const current = await store();
+  expect(current.plan).toBe("Hospital");
+  expect(professional(current)).toBe(true);
+  await expect(
+    action(
+      "profile",
+      { ...current.profile, type: "Retail", design: "local" },
+      other,
+      current,
+    ),
+  ).rejects.toMatchObject({ status: 403 });
+  await action("request", "Hospital", other, current);
+  await action("approve", true, u, await store());
+  expect(
+    Date.parse((await store()).planUntil!) - Date.parse(current.planUntil!),
+  ).toBe(30 * 86400000);
+});
+it("enforces hospital counter capacity on owner saves, public reads, stock-only updates and downgrade", async () => {
+  const counters = Array.from({ length: 12 }, (_, i) => ({
+    name: "Desk " + i,
+    location: "Floor " + i,
+    hours: "9-5",
+    private: "never share",
+  }));
+  await action("profile", { ...s.profile, type: "Hospital", design: "rounds" });
+  await fresh();
+  await expect(
+    action("profile", { ...s.profile, counters }),
+  ).rejects.toMatchObject({ status: 403 });
+  await action("request", "Hospital");
+  await fresh();
+  await action("approve", true);
+  await fresh();
+  await expect(
+    action("profile", { ...s.profile, counters: [...counters, counters[0]] }),
+  ).rejects.toThrow();
+  await action("profile", { ...s.profile, counters });
+  await fresh();
+  await action(
+    "inventory",
+    s.inventory.map((m) => ({ ...m, brand: "Test", ptr: 10, ptc: 12 })),
+  );
+  await fresh();
+  await action("publish", true);
+  await fresh();
+  const site = await publicPage(db, s.slug);
+  expect(site?.profile.counters).toHaveLength(12);
+  expect(site?.profile.counterSearch).toBe(true);
+  expect(JSON.stringify(site)).not.toMatch(/never share|planUntil|"plan"/);
+  await action("request", "Professional");
+  await fresh();
+  await action("approve", true);
+  await fresh();
+  expect(s.profile.counters).toHaveLength(4);
+  expect((await publicPage(db, s.slug))?.profile.counters).toHaveLength(4);
+  await action("stock", true);
+  await fresh();
+  const updated = await publicPage(db, s.slug);
+  expect(updated?.profile.counterSearch).toBeUndefined();
+  expect(updated?.items[0].ptr).toBe(10);
+  await action("request", "Hospital");
+  await fresh();
+  await action("approve", true);
+  await fresh();
+  expect(s.profile.counters).toHaveLength(12);
+  expect((await publicPage(db, s.slug))?.profile.counters).toHaveLength(4);
+  await action("request", "Basic");
+  await fresh();
+  await action("approve", true);
+  await fresh();
+  expect((await publicPage(db, s.slug))?.profile.counters).toBeUndefined();
+  expect((await publicPage(db, s.slug))?.items[0].ptc).toBe(12);
+});
+it("reserves missing price reports for the active hospital owner and neutralises CSV formulas", async () => {
+  const { priceReviewCSV } = await import("../lib/stock-report");
+  const get = (actor: Actor | null) =>
+    handle(
+      new Request("https://example.test/api/price-review/" + s.id),
+      db,
+      actor,
+    );
+  expect((await get(null)).status).toBe(401);
+  expect((await get(u)).status).toBe(403);
+  await action("profile", { ...s.profile, type: "Hospital", design: "atrium" });
+  await fresh();
+  await action("request", "Hospital");
+  await fresh();
+  await action("approve", true);
+  await fresh();
+  await action("members", [{ email: other.email, role: "Publisher" }]);
+  await fresh();
+  await action("inventory", [
+    {
+      ...s.inventory[0],
+      name: "=Test",
+      batch: "@Batch",
+      brand: "",
+      manufacturer: "",
+      ptr: 0,
+      ptc: 0,
+    },
+    { ...s.inventory[1], brand: "Test", ptr: 12, ptc: 14 },
+  ]);
+  await fresh();
+  expect((await get(other)).status).toBe(403);
+  const report = (await (await get(u)).json()).result;
+  expect(report.total).toBe(2);
+  expect(report.rows).toHaveLength(1);
+  expect(report.rows[0].missing).toEqual([
+    "Brand",
+    "Manufacturer",
+    "PTR",
+    "PTC",
+  ]);
+  expect(priceReviewCSV(report)).toContain("'=Test");
+  expect(priceReviewCSV(report)).toContain("'@Batch");
+  await action("request", "Professional");
+  await fresh();
+  await action("approve", true);
+  await fresh();
+  expect((await get(u)).status).toBe(403);
+});

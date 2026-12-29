@@ -39,6 +39,7 @@ export default function Preview({
             store.rules.days,
             store.rules.prices,
             professional(store),
+            professional(store) && store.plan === "Hospital",
           )}
         />
       ) : (

@@ -2,7 +2,15 @@
 import { useState } from "react";
 import { Crown, Plus, Trash2, Download } from "lucide-react";
 import type { Profile, Store } from "../lib/pharma";
-import { reportCSV, stockReport, type Report } from "../lib/stock-report";
+import { counterLimits, activePlan } from "../lib/designs";
+import {
+  priceReview,
+  priceReviewCSV,
+  type PriceReview,
+  reportCSV,
+  stockReport,
+  type Report,
+} from "../lib/stock-report";
 import { api } from "./extras";
 
 export function VisitorTools({
@@ -10,6 +18,7 @@ export function VisitorTools({
   profile,
   change,
   enabled,
+  hospitalPlan,
   upgrade,
   disabled,
 }: {
@@ -17,22 +26,32 @@ export function VisitorTools({
   profile: Profile;
   change: (patch: Partial<Profile>) => void;
   enabled: boolean;
+  hospitalPlan: boolean;
   upgrade: () => void;
   disabled: boolean;
 }) {
   const t = (en: string, h: string) => (hi ? h : en);
   const counters = profile.counters || [];
+  const max = hospitalPlan
+    ? counterLimits.Hospital
+    : counterLimits.Professional;
   return (
     <div className="pc-visitors">
       <h3>
         <Crown size={17} />
-        {t("Visitor information", "आगंतुकों की जानकारी")} · Professional
+        {t("Visitor information", "आगंतुकों की जानकारी")} ·{" "}
+        {hospitalPlan ? "Hospital" : "Professional"}
       </h3>
       <p>
-        {t(
-          "Publish a holiday notice or guide visitors to up to four service desks. Only share public information. Leave both notices empty to hide the banner.",
-          "छुट्टी की सूचना या चार काउंटर तक का पता और समय दिखाएँ। केवल सार्वजनिक जानकारी दें। बैनर छिपाने के लिए दोनों सूचनाएँ खाली रखें।",
-        )}
+        {hospitalPlan
+          ? t(
+              "Add up to 12 service desks. Visitors can search by desk name or location. Only share public information.",
+              "12 तक काउंटर जोड़ें। लोग नाम या स्थान से काउंटर खोज सकेंगे। केवल सार्वजनिक जानकारी दें।",
+            )
+          : t(
+              "Publish a holiday notice or guide visitors to up to four service desks. Only share public information. Leave both notices empty to hide the banner.",
+              "छुट्टी की सूचना या चार काउंटर तक का पता और समय दिखाएँ। केवल सार्वजनिक जानकारी दें। बैनर छिपाने के लिए दोनों सूचनाएँ खाली रखें।",
+            )}
       </p>
       {enabled ? (
         <fieldset disabled={disabled}>
@@ -87,7 +106,7 @@ export function VisitorTools({
               </button>
             </div>
           ))}
-          {counters.length < 4 && (
+          {counters.length < max && (
             <button
               type="button"
               className="btn outline"
@@ -148,7 +167,7 @@ export function ReviewReport({
       <summary>
         <Crown size={17} />{" "}
         {t("Reorder & expiry report", "कम स्टॉक और एक्सपायरी रिपोर्ट")} ·
-        Professional
+        {activePlan(s)}
       </summary>
       <p>
         {t(
@@ -251,6 +270,94 @@ export function ReviewReport({
               )}
             </p>
           )}
+        </div>
+      )}
+    </details>
+  );
+}
+
+export function PriceReport({
+  s,
+  hi,
+  local,
+  download,
+}: Parameters<typeof ReviewReport>[0]) {
+  const [report, set] = useState<PriceReview>(),
+    [error, fail] = useState(""),
+    [loading, wait] = useState(false);
+  const t = (en: string, h: string) => (hi ? h : en);
+  return (
+    <details className="panel pc-report">
+      <summary>
+        <Crown size={17} />
+        {t("Hospital price review", "अस्पताल मूल्य समीक्षा")}
+      </summary>
+      <p>
+        {t(
+          "Find batches with missing brand, generic, manufacturer, PTR or PTC before publishing. Only the pharmacy owner can view this report.",
+          "प्रकाशन से पहले अधूरे ब्रांड, जेनेरिक नाम, निर्माता, PTR या PTC वाले बैच खोजें। केवल मालिक यह रिपोर्ट देख सकता है।",
+        )}
+      </p>
+      <div className="actions">
+        <button
+          className="btn primary"
+          disabled={loading}
+          type="button"
+          onClick={async () => {
+            fail("");
+            wait(true);
+            set(undefined);
+            try {
+              const r = local
+                ? priceReview(s.inventory)
+                : (await api("price-review/" + s.id))?.result;
+              if (!r) throw Error(t("Sign in again.", "फिर से लॉग इन करें।"));
+              set(r);
+            } catch (e) {
+              fail(e instanceof Error ? e.message : "Try again");
+            } finally {
+              wait(false);
+            }
+          }}
+        >
+          {t("Check price fields", "मूल्य फ़ील्ड जाँचें")}
+        </button>
+        {report && (
+          <button
+            type="button"
+            className="btn outline"
+            onClick={() =>
+              download(
+                "hospital-price-review.csv",
+                "\uFEFF" + priceReviewCSV(report),
+                "text/csv;charset=utf-8",
+              )
+            }
+          >
+            <Download size={16} />
+            {t("Download price review", "मूल्य रिपोर्ट डाउनलोड करें")}
+          </button>
+        )}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {report && (
+        <div className="pc-report-list">
+          <h3 role="status">
+            {report.total
+              ? report.rows.length +
+                " / " +
+                report.total +
+                t(" batches need review", " बैच की जाँच बाकी है")
+              : t(
+                  "Add inventory to check prices.",
+                  "मूल्य जाँच के लिए स्टॉक जोड़ें।",
+                )}
+          </h3>
+          {report.rows.map((m, i) => (
+            <p key={i}>
+              {m.name} · {m.batch || "—"} <b> · {m.missing.join(", ")}</b>
+            </p>
+          ))}
         </div>
       )}
     </details>

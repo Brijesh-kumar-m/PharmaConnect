@@ -78,10 +78,11 @@ import {
 } from "../lib/pharma";
 import { privatePilot, signOut } from "../lib/config";
 import { qrPNG, qrSVG } from "../lib/qr";
-import PlanComparison, { rates } from "./plan-comparison";
-import { VisitorTools, ReviewReport } from "./pro-tools";
+import PlanComparison from "./plan-comparison";
+import { VisitorTools, ReviewReport, PriceReport } from "./pro-tools";
 import DesignPicker from "./design-picker";
 import {
+  activePlan,
   available,
   displayDesign,
   fallback,
@@ -550,7 +551,9 @@ export default function WorkspaceApp({
     edit = owner || s.role === "Staff" || s.role === "Publisher",
     canPublish = owner || s.role === "Publisher",
     isLive = !!s.published && s.status === "Active";
-  const pro = professional(s);
+  const plan = activePlan(s),
+    pro = plan !== "Basic",
+    hospitalPlan = plan === "Hospital" && s.profile.type === "Hospital";
   const stockOnly = !!s.published && (tab !== "website" || !owner);
   const reviewed = stockOnly ? { ...s, profile: s.published!.profile } : s;
   const notices = alerts(s);
@@ -795,6 +798,7 @@ export default function WorkspaceApp({
           s.rules.days,
           s.rules.prices,
           pro,
+          hospitalPlan,
         )
       : null;
   const profileForm = (
@@ -1388,6 +1392,15 @@ export default function WorkspaceApp({
                   </Button>
                 </div>
               </div>
+              {owner && hospitalPlan && (
+                <PriceReport
+                  s={s}
+                  key={"prices" + s.id + s.revision}
+                  hi={lang}
+                  local={mode === "local"}
+                  download={download}
+                />
+              )}
               {owner &&
                 (pro ? (
                   <ReviewReport
@@ -1506,7 +1519,7 @@ export default function WorkspaceApp({
                         ? t("Retail templates", "मेडिकल स्टोर टेम्पलेट")
                         : t("Hospital templates", "अस्पताल टेम्पलेट")}
                     </h2>
-                    <Tag>{pro ? "Professional" : "Basic"}</Tag>
+                    <Tag>{plan}</Tag>
                   </div>
                   <p>
                     {t(
@@ -1528,6 +1541,7 @@ export default function WorkspaceApp({
                     profile={draft}
                     hi={lang}
                     enabled={pro}
+                    hospitalPlan={hospitalPlan}
                     disabled={!owner || busy}
                     upgrade={() => go("billing")}
                     change={(patch) => {
@@ -1673,6 +1687,7 @@ export default function WorkspaceApp({
                           s.rules.days,
                           s.rules.prices,
                           pro,
+                          hospitalPlan,
                         )
                       }
                       hindi={lang}
@@ -2059,9 +2074,7 @@ export default function WorkspaceApp({
                           </td>
                           <td>{x.profile.type}</td>
                           <td>
-                            <Tag tone="muted">
-                              {professional(x) ? "Professional" : "Basic"}
-                            </Tag>
+                            <Tag tone="muted">{activePlan(x)}</Tag>
                           </td>
                           <td>
                             <Tag
@@ -2130,74 +2143,34 @@ export default function WorkspaceApp({
                     )}
                   </p>
                 </div>
-                <Tag>{pro ? "Professional" : "Basic"} plan</Tag>
+                <Tag>{plan} plan</Tag>
               </div>
               {s.declineReason && (
                 <p className="panel" role="status">
                   Plan request declined · {s.declineReason}
                 </p>
               )}
-              <div className="plan-grid pc-plan-grid">
-                {(["Basic", "Professional"] as const).map((plan) => {
-                  const premium = plan === "Professional",
-                    current = premium === pro;
-                  return (
-                    <div
-                      className={"panel plan " + (current ? "selected" : "")}
-                      key={plan}
-                    >
-                      <h2>{plan}</h2>
-                      <b>
-                        ₹{rates[plan]} /{" "}
-                        {t("30 days · proposed", "30 दिन · प्रस्तावित")}
-                      </b>
-                      <p>
-                        {premium
-                          ? t(
-                              "All 10 designs, notices, a service directory and stock review reports.",
-                              "सभी 10 डिज़ाइन, सूचना, काउंटर सूची और स्टॉक रिपोर्ट।",
-                            )
-                          : t(
-                              "4 templates, stock search, directions, contact and QR.",
-                              "4 टेम्पलेट, स्टॉक खोज, रास्ता, संपर्क और QR।",
-                            )}
-                      </p>
-                      {premium && pro && s.planUntil && (
-                        <b>
-                          {t("Active until ", "समाप्ति ")}
-                          {formatDate(s.planUntil)}
-                        </b>
-                      )}
-                      <Button
-                        kind="outline"
-                        disabled={
-                          busy ||
-                          !owner ||
-                          !!s.requested ||
-                          (current && !premium) ||
-                          mode === "local"
-                        }
-                        onClick={() =>
-                          commit("request", plan, "Request saved for approval")
-                        }
-                      >
-                        {s.requested === plan
-                          ? "Requested"
-                          : current && !premium
-                            ? "Current plan"
-                            : current
-                              ? "Request renewal"
-                              : "Request " + plan}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
+              <PlanComparison
+                hi={lang}
+                workspace={s}
+                busy={busy}
+                request={
+                  owner && mode === "cloud"
+                    ? (target) => {
+                        void commit(
+                          "request",
+                          target,
+                          "Request saved for approval",
+                        );
+                      }
+                    : undefined
+                }
+              />
               <div className="panel">
                 <p>
                   {t(
-                    "Each Professional approval adds 30 days. On expiry, the website returns to a Basic design at the same URL. No payment is taken here.",
-                    "Professional की मंज़ूरी पर 30 दिन मिलते हैं। अवधि पूरी होने पर उसी लिंक पर Basic डिज़ाइन दिखेगा। यहाँ भुगतान नहीं लिया जाता।",
+                    "An approved switch starts the new plan immediately. Professional and Hospital run for 30 days. Renewal adds 30 days. On expiry the site returns to Basic.",
+                    "मंज़ूरी मिलते ही नया प्लान शुरू होता है। Professional और Hospital की अवधि 30 दिन है। रिन्यूअल से 30 दिन जुड़ते हैं। अवधि पूरी होने पर Basic प्लान लागू होगा।",
                   )}
                 </p>
                 {s.requested && (
@@ -2224,7 +2197,7 @@ export default function WorkspaceApp({
                   <Button onClick={() => go("website")}>Choose template</Button>
                 </div>
               </div>
-              <PlanComparison hi={lang} />
+
               <div className="info-banner">
                 <CreditCard />
                 <div>

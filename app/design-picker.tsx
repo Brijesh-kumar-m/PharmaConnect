@@ -80,7 +80,11 @@ export function example(kind: Kind): PublicPage & { illustrative: true } {
 }
 function withDesign(snapshot: PublicPage, design: Design) {
   const profile = { ...snapshot.profile, design };
-  if (!designs[design][2] && "illustrative" in snapshot) {
+  if (
+    !designs[design][2] &&
+    "illustrative" in snapshot &&
+    !profile.counterSearch
+  ) {
     delete profile.notice;
     delete profile.noticeHi;
     delete profile.counters;
@@ -131,6 +135,8 @@ export default function DesignPicker({
   choose,
   upgrade,
   readOnly = false,
+  initialTier = "All",
+  hospitalPreview = false,
 }: {
   page: PublicPage;
   pro?: boolean;
@@ -139,12 +145,45 @@ export default function DesignPicker({
   choose?: (id: Design) => void;
   upgrade?: () => void;
   readOnly?: boolean;
+  initialTier?: string;
+  hospitalPreview?: boolean;
 }) {
   const [peek, setPeek] = useState<Design | null>(null);
   const [phone, setPhone] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const t = (en: string, h: string) => (hi ? h : en);
-  const [tier, showTier] = useState("All");
+  const [tier, showTier] = useState(initialTier);
+  if (
+    hospitalPreview &&
+    "illustrative" in page &&
+    page.profile.type === "Hospital"
+  ) {
+    page = {
+      ...page,
+      profile: {
+        ...page.profile,
+        counterSearch: true,
+        counters: [
+          ...(page.profile.counters || []),
+          {
+            name: "Discharge desk",
+            location: "Second floor · West",
+            hours: "10 AM – 6 PM",
+          },
+          {
+            name: "Inpatient pharmacy",
+            location: "Third floor · C",
+            hours: "8 AM – 7 PM",
+          },
+          {
+            name: "Billing desk",
+            location: "Ground floor · B",
+            hours: "9 AM – 7 PM",
+          },
+        ],
+      },
+    };
+  }
   const all = designList(page.profile.type);
   const count = all.filter((id) => designs[id][2]).length;
   const options = all.filter(
@@ -301,7 +340,12 @@ export default function DesignPicker({
             </div>
             <div className="pc-apply">
               <span>
-                {designs[peek][2] ? "Professional" : "Basic"} ·{" "}
+                {hospitalPreview
+                  ? "Hospital"
+                  : designs[peek][2]
+                    ? "Professional"
+                    : "Basic"}{" "}
+                ·{" "}
                 {choose
                   ? t("Draft preview", "ड्राफ्ट")
                   : t("Illustrative content", "उदाहरण")}

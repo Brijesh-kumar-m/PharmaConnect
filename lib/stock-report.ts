@@ -1,4 +1,4 @@
-import { ist, type Medicine } from "./pharma";
+import { missingPriceFields, ist, type Medicine } from "./pharma";
 
 // Keep batches separate on the expiry list, but count comparable units together for purchasing.
 export function stockReport(items: Medicine[], threshold = 10, today = ist()) {
@@ -44,7 +44,7 @@ export function stockReport(items: Medicine[], threshold = 10, today = ist()) {
 }
 export type Report = ReturnType<typeof stockReport>;
 export function reportCSV(report: Report) {
-  return [
+  return rowsCSV([
     ["Review", "Medicine", "Available units", "Batch", "Expiry", "Batch units"],
     ...report.low.map((m) => [
       m.available ? "Low stock" : "Out of stock",
@@ -62,7 +62,10 @@ export function reportCSV(report: Report) {
       m.expiry,
       m.quantity,
     ]),
-  ]
+  ]);
+}
+function rowsCSV(rows: (string | number)[][]) {
+  return rows
     .map((row) =>
       row
         .map((field) => {
@@ -73,4 +76,22 @@ export function reportCSV(report: Report) {
         .join(","),
     )
     .join("\r\n");
+}
+
+export function priceReview(items: Medicine[]) {
+  const rows = items
+    .map((m) => ({
+      name: [m.name, m.strength, m.form].filter(Boolean).join(" "),
+      batch: m.batch,
+      missing: missingPriceFields(m),
+    }))
+    .filter((m) => m.missing.length);
+  return { total: items.length, rows };
+}
+export type PriceReview = ReturnType<typeof priceReview>;
+export function priceReviewCSV(review: PriceReview) {
+  return rowsCSV([
+    ["Medicine", "Batch", "Missing fields"],
+    ...review.rows.map((r) => [r.name, r.batch, r.missing.join(", ")]),
+  ]);
 }

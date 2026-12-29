@@ -270,3 +270,47 @@ test("pricing, plan filter and public visitor information", async ({
   await expect(table).toContainText("सुविधाएँ");
   await fits(p);
 });
+
+test("three plan cards open the matching templates and hospital desk search", async ({
+  page: p,
+}) => {
+  await p.goto("/pricing");
+  await expect(p.locator(".pc-offer")).toHaveCount(3);
+  await expect(p.getByRole("table")).toContainText("₹799");
+  await btn(p, "Explore Basic").click();
+  await expect(p.locator(".pc-card")).toHaveCount(4);
+  await btn(p, "Explore Professional").click();
+  await expect(p.locator(".pc-card")).toHaveCount(10);
+  await btn(p, "Explore Hospital").click();
+  await expect(btn(p, "Hospital")).toHaveAttribute("aria-pressed", "true");
+  await fits(p);
+  for (const name of ["Rounds", "Reception", "Beacon"]) {
+    await btn(p, "Preview " + name).click();
+    const modal = p.getByRole("dialog");
+    const search = modal.getByLabel("Search counters", { exact: true });
+    await search.fill("third floor");
+    await expect(
+      modal.getByText("Inpatient pharmacy", { exact: true }),
+    ).toBeVisible();
+    await expect(modal.getByText("OPD desk", { exact: true })).toHaveCount(0);
+    await search.fill("invalid location");
+    await expect(modal.getByText(/No matching counters/)).toBeVisible();
+    await search.fill("billing");
+    await modal.getByRole("button", { name: "हिंदी" }).click();
+    await expect(modal.getByLabel("काउंटर खोजें")).toHaveValue("billing");
+    await expect(
+      modal.getByText("Billing desk", { exact: true }),
+    ).toBeVisible();
+    expect(
+      await modal
+        .locator(".shop")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await btn(p, "Close preview").click();
+  }
+  await p.setViewportSize({ width: 320, height: 770 });
+  await btn(p, "हिंदी").click();
+  await fits(p);
+  await expect(p.getByRole("table")).toContainText("₹799");
+  await expect(p.getByText("अधिकतम 12 फ़ार्मेसी काउंटर")).toBeVisible();
+});

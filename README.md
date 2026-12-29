@@ -9,7 +9,7 @@ PharmaConnect publishes reviewed retail and hospital pharmacy information. Custo
 1. Request a sign-in link with the authorized email. Open the newest email link on the same device and browser. An expired session requires a new link.
 2. Register a retail or hospital pharmacy. New accounts start empty. Use fictional information for personal testing. Keep real licence files and personal details out of test records.
 3. Under **My website**, preview the designs, pick one and save the draft. Appearance changes need owner publication.
-4. **Plans & billing** lets the owner request Professional. Use **Developer console → Plan requests** to approve 30 days or decline with an explanation. The personal tester holds both roles. Renewal extends the current period. You can cancel a pending request or request a downgrade. There is no checkout or automatic billing.
+4. **Plans & billing** lets the owner request Professional or, for a hospital pharmacy, Hospital. Use **Developer console → Plan requests** to approve 30 days or decline with an explanation. The personal tester holds both roles. Renewal extends the current period. You can cancel a pending request or request a downgrade. There is no checkout or automatic billing.
 5. Complete the store, licence, pharmacist and inventory checks. Confirm **Publish website** only when ready to make the listed details and approved stock public. Anyone with the link can read a published page. Stock-only updates preserve the approved design.
 6. **QR & signage** links to the published address. A plan change keeps that URL working. Use **Settings** to sign out.
 
@@ -18,15 +18,17 @@ PharmaConnect publishes reviewed retail and hospital pharmacy information. Custo
 | Retail | Neighbourhood, Quick Find, Corner, Index | Grove, Orbit, Marigold, Shelf, Almanac, Lantern |
 | Hospital | Reception, Register, Lobby, Ledger | Atrium, Pulse, Concourse, Rounds, Beacon, Terrace |
 
-All templates can be previewed. The server enforces category and subscription on creation, profile changes, publication and public reads. On expiry or downgrade, premium pages use the default Basic layout for their category. The public projection omits the plan, owner, unapproved details, internal quantities, batches and documents.
+All templates can be previewed. The server enforces category and subscription on creation, profile changes, publication and public reads. On expiry or a switch to Basic, premium pages use the default Basic layout for their category. The public projection omits the plan, owner, unapproved details, internal quantities, batches and documents.
 
 ## Developer and owner responsibilities
 
 - The authorized operator can open **Developer console** before registering a store. Search the directory by name or slug, review plan requests, check upcoming licence dates, respond to support tickets and suspend sites. The recent activity panel lists the latest 30 management events. A website paused by its owner stays under the owner's control.
 - Owners manage inventory, staff, public information, QR signage, support requests and publication. A separate operator cannot view an owner's private documents or edit their inventory. Internal review status does not certify a licence.
-- [Pricing](https://pharmaconnect-bkm.vercel.app/pricing) shows proposed prices of ₹199 for Basic and ₹399 for Professional per pharmacy every 30 days. Personal testing costs ₹0. Payment recording is disabled in personal mode.
+- [Pricing](https://pharmaconnect-bkm.vercel.app/pricing) shows proposed prices of ₹199 for Basic, ₹399 for Professional and ₹799 for Hospital per pharmacy every 30 days. Personal testing costs ₹0. Payment recording is disabled in personal mode.
 - Professional adds a bilingual notice and up to four services or counters with separate locations and hours in **My website**. Enter public information only, save the draft and republish. These features also work on Basic layouts while Professional is active.
-- Under **Medicine inventory**, Professional owners can run a reorder and expiry report and download CSV. Set a threshold for the sum of unexpired comparable batches. The batch watch covers expired stock plus the current month and the next two months in India. Missing expiry dates do not trigger an expiry warning.
+- Hospital includes Professional and all 10 hospital designs. Under **My website**, add up to 12 desks. Visitors can search by desk name or floor. **Medicine inventory → Hospital price review** lists batches missing brand, generic name, manufacturer, PTR or PTC and exports the review to CSV. The existing hospital price disclosures remain available on every plan.
+- A change of tier starts immediately on approval. A renewal adds 30 days to the current term. Moving to Professional hides counter search and displays the first four counters. Basic hides counters and announcements. Recheck the draft before saving or publishing after a plan change.
+- Under **Medicine inventory**, Professional and Hospital owners can run a reorder and expiry report and download CSV. Set a threshold for the sum of unexpired comparable batches. The batch watch covers expired stock plus the current month and the next two months in India. Missing expiry dates do not trigger an expiry warning.
 
 ## Local development and tests
 
