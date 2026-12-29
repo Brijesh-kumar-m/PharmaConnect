@@ -164,11 +164,33 @@ test("gallery previews all retail and hospital designs on both screen sizes", as
   const dialog = p.getByRole("dialog");
   for (const kind of ["Retail", "Hospital"]) {
     if (kind === "Hospital") await btn(p, kind).click();
-    await expect(p.locator(".pc-card")).toHaveCount(4);
-    await expect(p.locator(".pc-card .pro")).toHaveCount(2);
+    await expect(p.locator(".pc-card")).toHaveCount(10);
+    await expect(p.locator(".pc-card .pro")).toHaveCount(6);
     for (const id of kind === "Retail"
-      ? ["local", "quick", "grove", "orbit"]
-      : ["reception", "register", "atrium", "pulse"]) {
+      ? [
+          "local",
+          "quick",
+          "corner",
+          "index",
+          "grove",
+          "orbit",
+          "marigold",
+          "shelf",
+          "almanac",
+          "lantern",
+        ]
+      : [
+          "reception",
+          "register",
+          "lobby",
+          "ledger",
+          "atrium",
+          "pulse",
+          "concourse",
+          "rounds",
+          "beacon",
+          "terrace",
+        ]) {
       const card = p.locator(`.pc-card:has([data-design="${id}"])`);
       await card.locator(".pc-thumb").click();
       await expect(dialog.locator(".shop")).toHaveAttribute("data-design", id);
@@ -218,4 +240,33 @@ test("owners choose an available design, save, publish and preview premium witho
   await expect(p.getByText("Basic plan", { exact: true })).toBeVisible();
   await section(p, "My website");
   await expect(btn(p, "Selected · Reception")).toBeDisabled();
+});
+test("pricing, plan filter and public visitor information", async ({
+  page: p,
+}) => {
+  await p.goto("/pricing");
+  const table = p.getByRole("table");
+  await expect(table).toContainText("₹199");
+  await expect(table).toContainText("₹399");
+  await expect(p.getByText("₹0 during personal testing")).toBeVisible();
+  await fits(p);
+  await btn(p, "Basic 4").click();
+  await expect(p.locator(".pc-card")).toHaveCount(4);
+  await expect(p.locator(".pc-bulletin")).toHaveCount(0);
+  await btn(p, "Professional 6").click();
+  await expect(p.locator(".pc-card")).toHaveCount(6);
+  await btn(p, "Preview Shelf").click();
+  const dialog = p.getByRole("dialog");
+  await expect(dialog.locator(".pc-bulletin")).toContainText("east entrance");
+  await dialog
+    .locator(".pc-shelves")
+    .getByRole("button", { name: "Sachet" })
+    .click();
+  await expect(dialog.locator(".catalogue li")).toHaveCount(1);
+  await dialog.getByRole("button", { name: "हिंदी" }).click();
+  await expect(dialog.locator(".pc-bulletin")).toContainText("पूर्वी");
+  await dialog.getByRole("button", { name: "Close preview" }).click();
+  await btn(p, "हिंदी").click();
+  await expect(table).toContainText("सुविधाएँ");
+  await fits(p);
 });

@@ -1,3 +1,5 @@
+import { personalMode } from "./access";
+import { stockReport } from "./stock-report";
 import { z } from "zod";
 import {
   uid,
@@ -216,6 +218,14 @@ async function hydrate(db: Db, row: RecordRow, u: Actor, privileged = false) {
       s.published.profile.design,
       professional(s),
     );
+  if (!professional(s)) {
+    for (const p of [s.profile, s.published?.profile])
+      if (p) {
+        delete p.notice;
+        delete p.noticeHi;
+        delete p.counters;
+      }
+  }
   if (!privileged)
     s.inventory = (
       await db.all<{ data: string }>([
@@ -272,6 +282,14 @@ export async function publicPage(db: Db, slug: string) {
   );
 }
 function checkDesign(s: Store) {
+  if (
+    !professional(s) &&
+    (s.profile.notice || s.profile.noticeHi || s.profile.counters?.length)
+  )
+    throw new Failure(
+      "Visitor notices and service directories require Professional.",
+      403,
+    );
   if (!available(s.profile.type, s.profile.design, professional(s)))
     throw new Failure(
       "Choose a layout for this pharmacy type and active plan.",
@@ -323,6 +341,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     "rules",
     "payment",
     "resolve",
+    "decline",
     "approve",
     "moderate",
     "verify",
@@ -490,6 +509,15 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     case "status":
     case "moderate":
       if (!privileged && s.notes === "Platform suspension") deny();
+      if (
+        privileged &&
+        s.status === "Paused" &&
+        s.notes !== "Platform suspension"
+      )
+        throw new Failure(
+          "Only the owner can reopen an owner-paused website.",
+          403,
+        );
       s.status = z.enum(["Active", "Paused"]).parse(value);
       if (privileged)
         s.notes = s.status === "Paused" ? "Platform suspension" : "";
@@ -505,9 +533,15 @@ export async function change(db: Db, u: Actor, raw: unknown) {
         throw new Failure("Enter a valid effective date on or before today.");
       break;
     case "request":
+      delete s.declineReason;
       s.requested = z.enum(["Basic", "Professional", ""]).parse(value);
       if (s.requested === "Basic" && !professional(s))
         throw new Failure("Basic is already active.");
+      break;
+    case "decline":
+      if (!s.requested) throw new Failure("No pending request");
+      s.declineReason = z.string().trim().min(3).max(200).parse(value);
+      s.requested = "";
       break;
     case "approve":
       if (!s.requested) throw new Failure("No pending request");
@@ -529,6 +563,8 @@ export async function change(db: Db, u: Actor, raw: unknown) {
       s.requested = "";
       break;
     case "payment": {
+      if (personalMode())
+        throw new Failure("Payments disabled during personal testing.", 403);
       const payment = z
         .object({ ref: id, amount: z.number().positive().max(1e7) })
         .parse(value);
@@ -544,11 +580,16 @@ export async function change(db: Db, u: Actor, raw: unknown) {
         closed: false,
       });
       break;
-    case "resolve":
-      s.tickets = s.tickets.map((t) =>
-        t.id === value ? { ...t, closed: true } : t,
-      );
+    case "resolve": {
+      const resolution = z
+        .object({ id, reply: z.string().trim().max(500).optional() })
+        .parse(typeof value === "string" ? { id: value } : value);
+      const ticket = s.tickets.find((t) => t.id === resolution.id && !t.closed);
+      if (!ticket) throw new Failure("No open ticket found.", 409);
+      ticket.closed = true;
+      if (resolution.reply) ticket.reply = resolution.reply;
       break;
+    }
     default:
       throw new Failure("Unsupported action");
   }
@@ -586,14 +627,19 @@ export async function change(db: Db, u: Actor, raw: unknown) {
 export async function readExtra(db: Db, u: Actor, path: string[]) {
   if (path[0] === "platform") {
     if (!u.admin) deny();
+    if (path[1] === "history")
+      return db.all([
+        "SELECT p.slug,a.event,a.created FROM pc_audit a JOIN pc_pharmacies p ON p.id=a.store WHERE a.event IN ('moderate','verify','rules','approve','decline','payment','resolve') ORDER BY a.created DESC LIMIT 30",
+      ]);
     return (
-      await db.all<{ data: string; rev: number }>([
-        "SELECT data,rev FROM pc_pharmacies ORDER BY slug",
+      await db.all<{ data: string; rev: number; published: string | null }>([
+        "SELECT p.data,p.rev,v.published FROM pc_pharmacies p LEFT JOIN pc_versions v ON p.live=v.id AND p.id=v.store ORDER BY p.slug",
       ])
     ).map((r) => {
       const {
         id,
         profile,
+        notes,
         status,
         plan,
         planUntil,
@@ -607,6 +653,8 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
       return {
         id,
         slug,
+        published: r.published,
+        suspended: notes === "Platform suspension",
         name: profile.name,
         licenceExpiry: profile.licenceExpiry,
         hasDocument: !!document,
@@ -632,6 +680,23 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
     ]))
   )
     deny();
+  if (path[0] === "replenishment") {
+    const row = await one<RecordRow>(db, [
+      columns + joins + "WHERE p.id=? AND p.owner=?",
+      u.email,
+      store,
+      u.id,
+    ]);
+    if (!row || !professional(JSON.parse(row.data)))
+      throw new Failure("Professional owner access required.", 403);
+    const threshold = z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(10000)
+      .parse(version ?? 10);
+    return stockReport((await hydrate(db, row, u)).inventory, threshold);
+  }
   if (path[0] === "document") {
     const doc = await one<{ content: string; data: string }>(db, [
       "SELECT d.content,p.data FROM pc_documents d JOIN pc_pharmacies p ON p.id=d.store WHERE d.store=? AND p.owner=?",

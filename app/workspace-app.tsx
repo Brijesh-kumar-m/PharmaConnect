@@ -78,13 +78,14 @@ import {
 } from "../lib/pharma";
 import { privatePilot, signOut } from "../lib/config";
 import { qrPNG, qrSVG } from "../lib/qr";
+import PlanComparison, { rates } from "./plan-comparison";
+import { VisitorTools, ReviewReport } from "./pro-tools";
 import DesignPicker from "./design-picker";
 import {
   available,
   displayDesign,
   fallback,
   professional,
-  subscriptionDays,
 } from "../lib/designs";
 import StoreView from "./store-view";
 type Tab =
@@ -497,6 +498,11 @@ export default function WorkspaceApp({
     return (
       <main className="empty-screen">
         <section className="panel pc-onboarding">
+          {admin && (
+            <a className="btn outline" href="/admin">
+              <ShieldCheck size={16} /> Developer console
+            </a>
+          )}
           <h1>Register a pharmacy</h1>
           <p>
             Choose your pharmacy type. Complete the checklist before publishing.
@@ -1019,6 +1025,17 @@ export default function WorkspaceApp({
         </nav>
         <div className="nav-label">{t("PLATFORM", "प्लेटफॉर्म")}</div>
         <nav>
+          {admin && (
+            <button
+              onClick={() => {
+                if (!unsaved || confirm("Leave without saving your draft?"))
+                  location.assign("/admin");
+              }}
+            >
+              <ShieldCheck size={19} />
+              <span>{t("Developer console", "डेवलपर कंसोल")}</span>
+            </button>
+          )}
           {nav.slice(9).map(([id, Icon, en, hi]) => (
             <button
               key={id}
@@ -1371,6 +1388,28 @@ export default function WorkspaceApp({
                   </Button>
                 </div>
               </div>
+              {owner &&
+                (pro ? (
+                  <ReviewReport
+                    key={s.id + s.revision}
+                    s={s}
+                    local={mode === "local"}
+                    hi={lang}
+                    download={download}
+                  />
+                ) : (
+                  <div className="pc-report-promo">
+                    <b>
+                      {t(
+                        "Plan reorders and flag expiring batches with Professional.",
+                        "Professional में कम स्टॉक और एक्सपायरी रिपोर्ट देखें।",
+                      )}
+                    </b>
+                    <Button onClick={() => go("billing")}>
+                      {t("Compare plans", "प्लान देखें")}
+                    </Button>
+                  </div>
+                ))}
               <div className="stats-grid three">
                 <Stat
                   title="Total items"
@@ -1485,11 +1524,28 @@ export default function WorkspaceApp({
                     choose={(design) => setP("design", design)}
                     upgrade={() => go("billing")}
                   />
+                  <VisitorTools
+                    profile={draft}
+                    hi={lang}
+                    enabled={pro}
+                    disabled={!owner || busy}
+                    upgrade={() => go("billing")}
+                    change={(patch) => {
+                      dirty(true);
+                      setDraft((d) => ({ ...d, ...patch }));
+                    }}
+                  />
                   {unsaved && (
                     <div className="pc-draft-actions">
                       <span>{t("Unpublished changes", "बदलाव बाकी हैं")}</span>
                       <Button
-                        disabled={busy || !owner}
+                        disabled={
+                          busy ||
+                          !owner ||
+                          !!draft.counters?.some((c) =>
+                            Object.values(c).some((v) => !v.trim()),
+                          )
+                        }
                         kind="primary"
                         onClick={async () => {
                           if (
@@ -2031,7 +2087,11 @@ export default function WorkspaceApp({
                                 Open
                               </Button>
                               <Button
-                                disabled={busy || x.role !== "Owner"}
+                                disabled={
+                                  busy ||
+                                  x.role !== "Owner" ||
+                                  x.notes === "Platform suspension"
+                                }
                                 onClick={() =>
                                   commit(
                                     "status",
@@ -2041,7 +2101,11 @@ export default function WorkspaceApp({
                                   )
                                 }
                               >
-                                {x.status === "Active" ? "Pause" : "Activate"}
+                                {x.notes === "Platform suspension"
+                                  ? "Suspended by platform"
+                                  : x.status === "Active"
+                                    ? "Pause"
+                                    : "Activate"}
                               </Button>
                             </div>
                           </td>
@@ -2051,7 +2115,7 @@ export default function WorkspaceApp({
                   </table>
                 </div>
               </Section>
-              <Extras s={s} commit={commit} admin={admin} mode={mode} />
+              <Extras s={s} commit={commit} mode={mode} />
             </>
           )}
           {tab === "billing" && (
@@ -2061,13 +2125,18 @@ export default function WorkspaceApp({
                   <h1>Plans & billing</h1>
                   <p>
                     {t(
-                      "Choose a plan for this pharmacy. No automatic billing.",
-                      "इस फ़ार्मेसी का प्लान चुनें। अपने आप भुगतान नहीं होगा।",
+                      "Choose a plan for this pharmacy. Personal testing costs ₹0.",
+                      "इस फ़ार्मेसी का प्लान चुनें। निजी परीक्षण में शुल्क ₹0 है।",
                     )}
                   </p>
                 </div>
                 <Tag>{pro ? "Professional" : "Basic"} plan</Tag>
               </div>
+              {s.declineReason && (
+                <p className="panel" role="status">
+                  Plan request declined · {s.declineReason}
+                </p>
+              )}
               <div className="plan-grid pc-plan-grid">
                 {(["Basic", "Professional"] as const).map((plan) => {
                   const premium = plan === "Professional",
@@ -2078,15 +2147,19 @@ export default function WorkspaceApp({
                       key={plan}
                     >
                       <h2>{plan}</h2>
+                      <b>
+                        ₹{rates[plan]} /{" "}
+                        {t("30 days · proposed", "30 दिन · प्रस्तावित")}
+                      </b>
                       <p>
                         {premium
                           ? t(
-                              "All four designs for your pharmacy type, including both premium layouts.",
-                              "आपकी फ़ार्मेसी के सभी चार डिज़ाइन, दो प्रीमियम सहित।",
+                              "All 10 designs, notices, a service directory and stock review reports.",
+                              "सभी 10 डिज़ाइन, सूचना, काउंटर सूची और स्टॉक रिपोर्ट।",
                             )
                           : t(
-                              "Two templates, public stock search, contact information and QR code.",
-                              "दो टेम्पलेट, स्टॉक खोज, संपर्क और QR कोड।",
+                              "4 templates, stock search, directions, contact and QR.",
+                              "4 टेम्पलेट, स्टॉक खोज, रास्ता, संपर्क और QR।",
                             )}
                       </p>
                       {premium && pro && s.planUntil && (
@@ -2141,15 +2214,9 @@ export default function WorkspaceApp({
                       </Button>
                     )}
                     {admin && (
-                      <Button
-                        disabled={busy}
-                        kind="primary"
-                        onClick={() => commit("approve", true, "Plan updated")}
-                      >
-                        {s.requested === "Professional"
-                          ? "Approve " + subscriptionDays + " days"
-                          : "Approve downgrade"}
-                      </Button>
+                      <a className="btn primary" href="/admin">
+                        Review in developer console
+                      </a>
                     )}
                   </div>
                 )}
@@ -2157,6 +2224,7 @@ export default function WorkspaceApp({
                   <Button onClick={() => go("website")}>Choose template</Button>
                 </div>
               </div>
+              <PlanComparison hi={lang} />
               <div className="info-banner">
                 <CreditCard />
                 <div>
@@ -2276,22 +2344,11 @@ export default function WorkspaceApp({
                   </Button>
                 </div>
               </Section>
-              <Section title="Production launch checklist">
-                <div className="checklist static">
-                  {[
-                    "Written FSDA clarification on shared infrastructure and domains",
-                    "Verify membership and role permissions with live accounts",
-                    "Public domain routing and secure isolation testing",
-                    "Verified reminder scheduling and delivery",
-                    "Commercial payment integration",
-                  ].map((x) => (
-                    <div key={x}>
-                      <span className="unchecked" />
-                      {x}
-                    </div>
-                  ))}
-                </div>
-              </Section>
+              {admin && (
+                <a className="btn outline" href="/admin">
+                  Developer console & launch checklist
+                </a>
+              )}
             </>
           )}
           {tab === "home" && (

@@ -40,6 +40,18 @@ export const profileSchema = z.object({
   hours: short,
   accent: z.enum(["teal", "blue", "purple"]),
   tagline: short,
+  notice: z.string().trim().max(180).optional(),
+  noticeHi: z.string().trim().max(180).optional(),
+  counters: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(50),
+        location: z.string().trim().min(1).max(120),
+        hours: z.string().trim().min(1).max(70),
+      }),
+    )
+    .max(4)
+    .optional(),
   design: z.enum(designIds).optional(),
 });
 export const snapshotSchema = z.object({
@@ -99,13 +111,19 @@ export const storeSchema = z.object({
     .default([]),
   tickets: z
     .array(
-      z.object({ id: short, text: z.string().max(700), closed: z.boolean() }),
+      z.object({
+        id: short,
+        text: z.string().max(700),
+        closed: z.boolean(),
+        reply: z.string().max(500).optional(),
+      }),
     )
     .default([]),
   payments: z
     .array(z.object({ date: short, ref: short, amount: money }))
     .default([]),
   requested: short.default(""),
+  declineReason: short.optional(),
 });
 export const workspaceSchema = z
   .object({
@@ -493,6 +511,18 @@ export function project(
     profile: {
       name,
       design: displayDesign(type, p.design, pro),
+      ...(pro && (p.notice || p.noticeHi)
+        ? { notice: p.notice, noticeHi: p.noticeHi }
+        : {}),
+      ...(pro && p.counters?.length
+        ? {
+            counters: p.counters.map(({ name, location, hours }) => ({
+              name,
+              location,
+              hours,
+            })),
+          }
+        : {}),
       logo: p.logo || "",
       type,
       city,

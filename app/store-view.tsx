@@ -21,6 +21,12 @@ import {
   Minus,
   ListFilter,
   HeartPulse,
+  Megaphone,
+  ArrowRight,
+  Sun,
+  Moon,
+  CalendarDays,
+  BookOpenText,
 } from "lucide-react";
 import {
   type PublicPage,
@@ -54,10 +60,25 @@ export default function StoreView({
     demo = ["sharma-medical-demo", "o2-hospital-demo"].includes(slug);
   const design = p.design,
     hospital = p.type === "Hospital";
+  const alphabetic = design === "index" || design === "ledger";
+  if (alphabetic)
+    list.sort((a, b) => a.name.localeCompare(b.name, hi ? "hi" : "en"));
+  const banner = hi ? p.noticeHi || p.notice : p.notice || p.noticeHi;
+  const counters = p.counters || [];
+  const count = items.filter((m) => m.available).length;
   const prefix = useId();
   const stockId = embedded ? prefix + "-stock" : "stock";
   const detailsId = embedded ? prefix + "-details" : "details";
-  const inlineSearch = ["quick", "orbit", "pulse"].includes(design);
+  const inlineSearch = [
+    "quick",
+    "orbit",
+    "pulse",
+    "corner",
+    "lobby",
+    "shelf",
+    "beacon",
+    "ledger",
+  ].includes(design);
   const detailTitle = hospital
     ? t("Pharmacy desk", "फ़ार्मेसी काउंटर")
     : t("Store details", "स्टोर की जानकारी");
@@ -148,6 +169,14 @@ export default function StoreView({
           </a>
         )}
       </header>
+      {banner && (
+        <div className="pc-bulletin">
+          <div className="wrap">
+            <Megaphone size={17} />
+            {banner}
+          </div>
+        </div>
+      )}
       <div className="shop-hero">
         <div className="wrap shop-flex">
           <section>
@@ -161,7 +190,7 @@ export default function StoreView({
               {demo && <span> · {t("Sample store", "डेमो स्टोर")}</span>}
             </div>
             <h1>{tagline}</h1>
-            {design !== "register" && (
+            {!["register", "ledger", "index", "lobby"].includes(design) && (
               <p>
                 {hospital
                   ? t(
@@ -216,6 +245,178 @@ export default function StoreView({
               </div>
             )}
           </section>
+          {design === "corner" && (
+            <div className="pc-hours">
+              <Clock3 size={32} />
+              <div>
+                <small>{t("Store hours", "दुकान का समय")}</small>
+                <b>{p.hours || "—"}</b>
+              </div>
+            </div>
+          )}
+          {design === "index" && (
+            <a className="pc-az" href={"#" + stockId}>
+              <BookOpenText size={27} />
+              <b>A–Z</b>
+              <span>
+                {items.length} {t("listed items", "सूचीबद्ध दवाएँ")}
+              </span>
+            </a>
+          )}
+          {design === "marigold" && (
+            <a
+              className="pc-postcard"
+              href={address ? directions : "#" + detailsId}
+              target={address ? "_blank" : undefined}
+              rel="noreferrer"
+            >
+              <Sun size={64} strokeWidth={1.4} />
+              <small>{t("Visit us", "हम तक पहुँचें")}</small>
+              <b>{address || p.name}</b>
+              <span>
+                {p.hours} <ArrowUpRight />
+              </span>
+            </a>
+          )}
+          {design === "shelf" && (
+            <div className="pc-shelves">
+              {forms.length ? (
+                forms.slice(0, 4).map((f, i) => {
+                  const Icon = [Pill, Package, Tablets, FlaskConical][i];
+                  return (
+                    <button
+                      key={f}
+                      aria-pressed={form === f}
+                      onClick={() => {
+                        select(form === f ? "" : f);
+                        more(12);
+                        document
+                          .getElementById(stockId)
+                          ?.scrollIntoView({ block: "nearest" });
+                      }}
+                    >
+                      <Icon size={28} />
+                      {f}
+                    </button>
+                  );
+                })
+              ) : (
+                <Package size={52} />
+              )}
+            </div>
+          )}
+          {design === "almanac" && (
+            <div className="pc-edition">
+              <CalendarDays size={28} />
+              <small>{t("Stock bulletin", "स्टॉक बुलेटिन")}</small>
+              <b>{embedded ? t("Preview", "प्रीव्यू") : formatDate(date)}</b>
+              <span>
+                {count} / {items.length} {t("in stock", "उपलब्ध")}
+              </span>
+            </div>
+          )}
+          {design === "lantern" && (
+            <div className="pc-night">
+              <Moon size={42} />
+              <small>{t("Opening hours", "खुलने का समय")}</small>
+              <b>{p.hours || "—"}</b>
+              {p.phone ? (
+                <a href={phone}>
+                  <Phone size={17} /> {p.phone}
+                </a>
+              ) : (
+                <a href={"#" + detailsId}>
+                  {detailTitle} <ArrowRight size={17} />
+                </a>
+              )}
+            </div>
+          )}
+          {design === "lobby" && (
+            <a className="pc-locator" href={"#" + detailsId}>
+              <MapPin size={38} />
+              <span>
+                <small>{t("Find the pharmacy", "फ़ार्मेसी का पता")}</small>
+                {address || p.name}
+              </span>
+              <ArrowDown />
+            </a>
+          )}
+          {design === "ledger" && (
+            <div className="pc-number">
+              <b>{String(items.length).padStart(2, "0")}</b>
+              <small>{t("Listed items", "सूचीबद्ध दवाएँ")}</small>
+            </div>
+          )}
+          {design === "concourse" && (
+            <nav className="pc-signs">
+              <a href={"#" + stockId}>
+                <Pill />
+                {t("Medicine list", "दवा सूची")}
+                <ArrowRight />
+              </a>
+              <a href={"#" + detailsId}>
+                <Hospital />
+                {detailTitle}
+                <ArrowRight />
+              </a>
+              {address && (
+                <a href={directions} target="_blank" rel="noreferrer">
+                  <MapPinned />
+                  {t("Directions", "रास्ता देखें")}
+                  <ArrowUpRight />
+                </a>
+              )}
+            </nav>
+          )}
+          {design === "rounds" && (
+            <div className="pc-shifts">
+              <h3>
+                <Clock3 size={18} />
+                {t("Counter hours", "काउंटर का समय")}
+              </h3>
+              {(counters.length
+                ? counters
+                : [{ name: detailTitle, location: address, hours: p.hours }]
+              ).map((c, i) => (
+                <div key={i}>
+                  <span>
+                    {c.name}
+                    <small>{c.location}</small>
+                  </span>
+                  <b>{c.hours || "—"}</b>
+                </div>
+              ))}
+            </div>
+          )}
+          {design === "beacon" && (
+            <div className="pc-board">
+              <span>
+                <Activity />
+                {t("Stock summary", "स्टॉक सारांश")}
+              </span>
+              <b>
+                {count} <small>/ {items.length}</small>
+              </b>
+              <progress
+                max={items.length || 1}
+                value={count}
+                aria-label={t("Items in stock", "उपलब्ध दवाएँ")}
+              />
+              <button
+                aria-pressed={only}
+                onClick={() => {
+                  filter(!only);
+                  more(12);
+                }}
+              >
+                {only
+                  ? t("Show all", "सभी दिखाएँ")
+                  : t("Show available", "उपलब्ध दिखाएँ")}
+                <ArrowDown size={16} />
+              </button>
+            </div>
+          )}
+          {design === "terrace" && <HospitalArt />}
           {design === "local" && <Shopfront name={p.name} />}
           {design === "grove" && <GardenArt />}
           {design === "atrium" && <HospitalArt />}
@@ -260,7 +461,17 @@ export default function StoreView({
           )}
         </div>
       </div>
-      {["quick", "grove", "atrium", "pulse"].includes(design) && (
+      {[
+        "quick",
+        "grove",
+        "atrium",
+        "pulse",
+        "shelf",
+        "almanac",
+        "ledger",
+        "terrace",
+        "index",
+      ].includes(design) && (
         <div className="wayfinding">
           <div className="wrap">
             {p.hours && (
@@ -278,6 +489,30 @@ export default function StoreView({
             )}
           </div>
         </div>
+      )}
+      {design !== "rounds" && counters.length > 0 && (
+        <section className="pc-directions wrap">
+          <h2>
+            {hospital
+              ? t("Pharmacy counters", "फ़ार्मेसी काउंटर")
+              : t("Services & hours", "सेवाएँ और समय")}
+          </h2>
+          <div>
+            {counters.map((c, i) => (
+              <article key={i}>
+                <b>{c.name}</b>
+                <small>
+                  <MapPin size={14} />
+                  {c.location}
+                </small>
+                <small>
+                  <Clock3 size={14} />
+                  {c.hours}
+                </small>
+              </article>
+            ))}
+          </div>
+        </section>
       )}
       <div className="shop-grid wrap">
         <section id={stockId}>
@@ -348,7 +583,13 @@ export default function StoreView({
               return (
                 <li key={i}>
                   <span className={"dose d" + glyph}>
-                    <Icon size={22} />
+                    {design === "ledger" ? (
+                      String(i + 1).padStart(2, "0")
+                    ) : design === "index" ? (
+                      m.name.charAt(0).toUpperCase()
+                    ) : (
+                      <Icon size={22} />
+                    )}
                   </span>
                   <div>
                     <b>

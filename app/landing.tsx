@@ -3,7 +3,6 @@ import { useState } from "react";
 import {
   ArrowRight,
   Building2,
-  Check,
   Languages,
   Plus,
   QrCode,
@@ -11,6 +10,7 @@ import {
   Table2,
   PanelsTopLeft,
 } from "lucide-react";
+import PlanComparison from "./plan-comparison";
 import { signIn } from "../lib/config";
 import DesignPicker, { example, Miniature } from "./design-picker";
 import type { Kind } from "../lib/designs";
@@ -19,10 +19,12 @@ export function Landing({
   local,
   demoOnly,
   library = false,
+  pricing = false,
 }: {
   local?: () => void;
   demoOnly: boolean;
   library?: boolean;
+  pricing?: boolean;
 }) {
   const [hi, set] = useState(false);
   const [kind, setKind] = useState<Kind>("Retail");
@@ -80,7 +82,7 @@ export function Landing({
         <nav>
           <a href="#templates">{t("Templates", "टेम्पलेट")}</a>
           <a href="/#features">{t("How it works", "कैसे काम करता है")}</a>
-          <a href="/#plans">{t("Plans", "प्लान")}</a>
+          <a href="/pricing">{t("Plans", "प्लान")}</a>
         </nav>
         <button type="button" className="locale" onClick={() => set(!hi)}>
           <Languages size={17} />
@@ -174,7 +176,7 @@ export function Landing({
           </div>
         </div>
       )}
-      {gallery}
+      {!pricing && gallery}
       {!library && (
         <>
           <section className="pc-benefits" id="features">
@@ -223,41 +225,18 @@ export function Landing({
               </div>
             </div>
           </section>
-          <section id="plans" className="wrap pc-plans">
-            <h2>{t("Basic and Professional", "Basic और Professional")}</h2>
-            <p>
-              {t(
-                "No charges during personal testing. Professional access requires approval for each pharmacy.",
-                "निजी परीक्षण मुफ़्त है। Professional की मंज़ूरी हर फ़ार्मेसी के लिए अलग है।",
-              )}
-            </p>
-            <div>
-              {[
-                [
-                  "Basic",
-                  t(
-                    "Two designs, stock search and QR",
-                    "दो डिज़ाइन, स्टॉक खोज और QR",
-                  ),
-                ],
-                [
-                  "Professional",
-                  t(
-                    "All four designs for your pharmacy type",
-                    "आपकी फ़ार्मेसी के सभी चार डिज़ाइन",
-                  ),
-                ],
-              ].map(([title, note]) => (
-                <article key={title}>
-                  <Check size={17} />
-                  <b>{title}</b>
-                  <span>{note}</span>
-                </article>
-              ))}
-            </div>
-          </section>
         </>
       )}
+      <div className="wrap pc-price-wrap">
+        <PlanComparison hi={hi} />
+        <a className="shop-cta" href={pricing ? "#templates" : "/pricing"}>
+          {pricing
+            ? t("Explore templates", "टेम्पलेट देखें")
+            : t("Pricing details", "कीमतें देखें")}
+          <ArrowRight size={17} />
+        </a>
+      </div>
+      {pricing && gallery}
       <footer className="wrap">
         <b>PharmaConnect</b>
         <p>

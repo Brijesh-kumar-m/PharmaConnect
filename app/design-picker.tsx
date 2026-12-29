@@ -15,12 +15,40 @@ import { designList, designs, type Design, type Kind } from "../lib/designs";
 import { type PublicPage } from "../lib/pharma";
 import StoreView from "./store-view";
 
-export function example(kind: Kind): PublicPage {
+export function example(kind: Kind): PublicPage & { illustrative: true } {
   const hospital = kind === "Hospital";
   return {
+    illustrative: true,
     date: "2026-12-01T00:00:00Z",
     period: 7,
     profile: {
+      notice: "Use the east entrance on Sundays.",
+      noticeHi: "रविवार को पूर्वी प्रवेश द्वार का उपयोग करें।",
+      counters: hospital
+        ? [
+            {
+              name: "OPD desk",
+              location: "Ground floor · A",
+              hours: "9 AM – 4 PM",
+            },
+            {
+              name: "Main dispensary",
+              location: "First floor · B",
+              hours: "9 AM – 8 PM",
+            },
+          ]
+        : [
+            {
+              name: "Pharmacy",
+              location: "Main entrance",
+              hours: "9 AM – 8 PM",
+            },
+            {
+              name: "Customer help",
+              location: "Desk 2",
+              hours: "10 AM – 5 PM",
+            },
+          ],
       name: hospital ? "Lakeview Hospital Pharmacy" : "Olive Pharmacy",
       type: kind,
       city: hospital ? "Lucknow" : "Prayagraj",
@@ -51,7 +79,13 @@ export function example(kind: Kind): PublicPage {
   };
 }
 function withDesign(snapshot: PublicPage, design: Design) {
-  return { ...snapshot, profile: { ...snapshot.profile, design } };
+  const profile = { ...snapshot.profile, design };
+  if (!designs[design][2] && "illustrative" in snapshot) {
+    delete profile.notice;
+    delete profile.noticeHi;
+    delete profile.counters;
+  }
+  return { ...snapshot, profile };
 }
 export function Miniature({
   page,
@@ -110,7 +144,12 @@ export default function DesignPicker({
   const [phone, setPhone] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const t = (en: string, h: string) => (hi ? h : en);
-  const options = designList(page.profile.type);
+  const [tier, showTier] = useState("All");
+  const all = designList(page.profile.type);
+  const count = all.filter((id) => designs[id][2]).length;
+  const options = all.filter(
+    (id) => tier === "All" || designs[id][2] === (tier === "Professional"),
+  );
   const locked = (id: Design) => designs[id][2] && !pro;
   function open(id: Design) {
     setPeek(id);
@@ -133,6 +172,23 @@ export default function DesignPicker({
         : t("Use template", "टेम्पलेट चुनें");
   return (
     <div className="studio">
+      <div
+        className="pc-tier-filters"
+        role="group"
+        aria-label={t("Filter by plan", "प्लान चुनें")}
+      >
+        {["All", "Basic", "Professional"].map((name, i) => (
+          <button
+            type="button"
+            key={name}
+            aria-pressed={tier === name}
+            onClick={() => showTier(name)}
+          >
+            {i === 0 ? t("All", "सभी") : name}{" "}
+            <b>{[all.length, all.length - count, count][i]}</b>
+          </button>
+        ))}
+      </div>
       <div className="pc-designs">
         {options.map((id) => (
           <article className="pc-card" key={id} data-selected={selected === id}>
@@ -250,6 +306,11 @@ export default function DesignPicker({
                   ? t("Draft preview", "ड्राफ्ट")
                   : t("Illustrative content", "उदाहरण")}
               </span>
+              {!choose && (
+                <a href="/pricing#plans" className="pc-pricing-link">
+                  {t("Compare plans", "प्लान देखें")}
+                </a>
+              )}
               {choose && !readOnly && (
                 <button
                   className="btn primary"

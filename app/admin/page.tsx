@@ -1,0 +1,18 @@
+import { notFound, redirect } from "next/navigation";
+import { configured, identify } from "../../lib/platform";
+import { personalMode } from "../../lib/access";
+import Console from "./console";
+import "./console.css";
+
+export const dynamic = "force-dynamic";
+export const metadata = {
+  title: "Developer console | PharmaConnect",
+  robots: { index: false, follow: false },
+};
+export default async function Admin() {
+  if (!configured) notFound();
+  const user = await identify();
+  if (!user) redirect("/login");
+  if (!user.admin) notFound();
+  return <Console testing={personalMode()} />;
+}

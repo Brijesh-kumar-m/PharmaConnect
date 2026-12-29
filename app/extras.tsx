@@ -7,7 +7,6 @@ import {
   type Medicine,
 } from "../lib/pharma";
 
-import { professional } from "../lib/designs";
 import { readFile, preview, mapping, templateData } from "../lib/imports";
 
 type Commit = (
@@ -163,22 +162,18 @@ export async function api(path: string, body?: unknown) {
 export function Extras({
   s,
   commit,
-  admin,
   mode,
 }: {
   s: Store;
   commit: Commit;
-  admin: boolean;
   mode: string;
 }) {
-  const [result, show] = useState<any[]>([]),
-    [error, fail] = useState(""),
+  const [error, fail] = useState(""),
     [log, setLog] = useState<any[]>([]),
     [versions, setVersions] = useState<any[]>([]);
   const load = async () => {
     if (mode === "local") return;
     try {
-      if (admin) show((await api("platform")).result);
       if (s.role === "Owner") {
         setLog((await api("audit/" + s.id)).result);
         setVersions((await api("versions/" + s.id)).result);
@@ -197,9 +192,6 @@ export function Extras({
         this demo.
       </p>
     );
-  const op = async (r: any, action: string, value: unknown) => {
-    if (await commit(action, value, "Record updated", r)) await load();
-  };
   return (
     <div className="extra">
       {error && <p className="error">{error}</p>}
@@ -274,6 +266,12 @@ export function Extras({
             {s.tickets.map((t) => (
               <p key={t.id}>
                 {t.closed ? "Resolved" : "Open"} · {t.text}
+                {t.reply && (
+                  <>
+                    <br />
+                    <b>Support reply</b> · {t.reply}
+                  </>
+                )}
               </p>
             ))}
           </section>
@@ -302,151 +300,6 @@ export function Extras({
             ))}
           </section>
         </>
-      )}
-      {admin && (
-        <section className="panel">
-          <h2>Platform administration</h2>
-          {result.map((r) => (
-            <details key={r.id + "-" + r.rev}>
-              <summary>
-                {r.name} · {r.type} ·{" "}
-                {professional(r) ? "Professional" : "Basic"} · {r.status}
-              </summary>
-              <p>
-                Licence expiry {r.licenceExpiry || "missing"} · Document{" "}
-                {r.hasDocument ? "on file" : "missing"}
-              </p>
-              <label className="field">
-                Internal review
-                <select
-                  value={r.verification}
-                  onChange={(e) => op(r, "verify", e.target.value)}
-                >
-                  <option>Pending</option>
-                  <option>Reviewed</option>
-                  <option>Changes requested</option>
-                </select>
-              </label>
-              <p className="tiny">
-                Private documents are available to the owner only.
-              </p>
-              <div className="stack-actions">
-                <button
-                  className="btn outline"
-                  onClick={() =>
-                    op(
-                      r,
-                      "moderate",
-                      r.status === "Active" ? "Paused" : "Active",
-                    )
-                  }
-                >
-                  {r.status === "Active" ? "Suspend" : "Activate"} website
-                </button>
-                {r.requested && (
-                  <button
-                    className="btn primary"
-                    onClick={() => op(r, "approve", true)}
-                  >
-                    Approve {r.requested}{" "}
-                    {r.requested === "Professional"
-                      ? "for 30 days"
-                      : "downgrade"}
-                  </button>
-                )}
-                {r.tickets
-                  .filter((t: any) => !t.closed)
-                  .map((t: any) => (
-                    <div key={t.id}>
-                      {t.text}{" "}
-                      <button
-                        className="btn outline"
-                        onClick={() => op(r, "resolve", t.id)}
-                      >
-                        Resolve ticket
-                      </button>
-                    </div>
-                  ))}
-                <form
-                  className="actions"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    op(r, "payment", {
-                      ref: f.get("ref"),
-                      amount: Number(f.get("amount")),
-                    });
-                  }}
-                >
-                  <input name="ref" required placeholder="Receipt reference" />
-                  <input
-                    type="number"
-                    min={1}
-                    name="amount"
-                    required
-                    placeholder="Amount (INR)"
-                  />
-                  <button className="btn outline">Record manual payment</button>
-                </form>
-                <form
-                  className="form-grid"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    op(r, "rules", {
-                      ...Object.fromEntries(f),
-                      days: Number(f.get("days")),
-                      photo: f.has("photo"),
-                      prices: f.has("prices"),
-                    });
-                  }}
-                >
-                  {["version", "source", "date", "days"].map((k) => (
-                    <label className="field" key={k}>
-                      {k}
-                      <input
-                        name={k}
-                        defaultValue={r.rules[k]}
-                        required
-                        type={
-                          k === "date"
-                            ? "date"
-                            : k === "days"
-                              ? "number"
-                              : "text"
-                        }
-                      />
-                    </label>
-                  ))}
-                  <select
-                    name="verification"
-                    defaultValue={r.rules.verification}
-                  >
-                    <option>Pending</option>
-                    <option>Reviewed</option>
-                  </select>
-                  <label>
-                    <input
-                      type="checkbox"
-                      name="photo"
-                      defaultChecked={r.rules.photo}
-                    />{" "}
-                    Require photo
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      name="prices"
-                      defaultChecked={r.rules.prices}
-                    />{" "}
-                    Hospital price disclosures
-                  </label>
-                  <button className="btn primary">Update rules</button>
-                </form>
-              </div>
-            </details>
-          ))}
-        </section>
       )}
     </div>
   );

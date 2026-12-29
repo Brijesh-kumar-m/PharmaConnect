@@ -506,13 +506,13 @@ it("gives brand new people, including admins, empty workspaces and Basic by defa
   expect(shop.inventory).toEqual([]);
 });
 it.each(["Retail", "Hospital"] as const)(
-  "enforces two Basic choices and two Professional designs on %s",
+  "enforces four Basic choices and six Professional designs on %s",
   async (type) => {
     const ids = designList(type);
-    expect(ids).toHaveLength(4);
+    expect(ids).toHaveLength(10);
     const basic = ids.filter((i) => !designs[i][2]),
       premium = ids.filter((i) => designs[i][2]);
-    expect([basic.length, premium.length]).toEqual([2, 2]);
+    expect([basic.length, premium.length]).toEqual([4, 6]);
     const profile = { ...emptyProfile, type, name: "Test pharmacy" };
     for (const design of premium)
       await expect(
@@ -545,7 +545,7 @@ it.each(["Retail", "Hospital"] as const)(
       );
     }
     expect((await workspace(db, other)).stores[0].profile.design).toBe(
-      premium[1],
+      premium.at(-1),
     );
   },
 );
@@ -602,4 +602,207 @@ it("checks expiration at read time, renews only with approval and handles old re
   expect(displayDesign("Hospital", undefined, false)).toBe("reception");
   expect(professional({ plan: "Professional" })).toBe(false);
   expect(professional({ plan: "Basic", planUntil: s.planUntil })).toBe(false);
+});
+
+it("lets an operator without a store handle requests and limits the directory to metadata", async () => {
+  const reviewer = { ...actor("operator"), admin: true };
+  expect((await workspace(db, reviewer)).stores).toHaveLength(0);
+  const getPlatform = (a: Actor | null) =>
+    handle(new Request("https://example.test/api/platform"), db, a);
+  expect((await getPlatform(null)).status).toBe(401);
+  expect((await getPlatform(other)).status).toBe(403);
+  await action("request", "Basic");
+  await fresh();
+  const rows = (await (await getPlatform(reviewer)).json()).result;
+  expect(rows).toHaveLength(2);
+  const entry = rows.find((r: Store) => r.id === s.id);
+  expect(entry).toMatchObject({
+    published: s.published?.date,
+    requested: "Basic",
+    rev: s.revision,
+  });
+  for (const key of [
+    "inventory",
+    "members",
+    "profile",
+    "document",
+    "payments",
+    "owner",
+    "phone",
+    "email",
+  ])
+    expect(entry).not.toHaveProperty(key);
+  await expect(
+    action("decline", "Missing details", other),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(action("decline", "", reviewer)).rejects.toThrow();
+  await action("decline", "Provide a counter location", reviewer);
+  await expect(action("approve", true, reviewer)).rejects.toMatchObject({
+    status: 409,
+  });
+  await fresh();
+  expect(s.requested).toBe("");
+  expect(s.declineReason).toBe("Provide a counter location");
+  expect(professional(s)).toBe(true);
+  expect(JSON.stringify(await publicPage(db, s.slug))).not.toContain(
+    "Provide a counter",
+  );
+  await expect(
+    readExtra(db, reviewer, ["replenishment", s.id]),
+  ).rejects.toMatchObject({ status: 403 });
+});
+it("gates notices and service desks on the server, including publication and expiry", async () => {
+  const counter = {
+    name: "Main",
+    location: "West",
+    hours: "9 to 5",
+    internal: "private",
+  };
+  const extras = {
+    notice: "New hours",
+    noticeHi: "नया समय",
+    counters: [counter],
+  };
+  await expect(
+    action("create", { ...emptyProfile, name: "Test", ...extras }, other),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(
+    action("profile", { ...s.profile, counters: Array(5).fill(counter) }),
+  ).rejects.toThrow();
+  await action("profile", { ...s.profile, ...extras });
+  await fresh();
+  await action("stock", true);
+  await fresh();
+  expect((await publicPage(db, s.slug))?.profile).not.toHaveProperty("notice");
+  await action("publish", true);
+  await fresh();
+  const published = await publicPage(db, s.slug);
+  expect(published?.profile).toMatchObject({
+    notice: "New hours",
+    noticeHi: "नया समय",
+    counters: [{ name: "Main", location: "West", hours: "9 to 5" }],
+  });
+  expect(JSON.stringify(published)).not.toContain("private");
+  const original = JSON.parse(
+    (
+      sql.prepare("select data from pc_pharmacies where id=?").get(s.id) as {
+        data: string;
+      }
+    ).data,
+  );
+  original.planUntil = "2020-01-01T00:00:00.000Z";
+  sql
+    .prepare("update pc_pharmacies set data=? where id=?")
+    .run(JSON.stringify(original), s.id);
+  await fresh();
+  expect(s.profile.notice).toBeUndefined();
+  await expect(
+    action("profile", { ...s.profile, ...extras }),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(readExtra(db, u, ["replenishment", s.id])).rejects.toMatchObject(
+    { status: 403 },
+  );
+  await action("stock", true);
+  expect(JSON.stringify(await publicPage(db, s.slug))).not.toMatch(
+    /New hours|नया समय|counters/,
+  );
+});
+it("provides the stock report only to the active Professional owner", async () => {
+  const get = (actor: Actor | null, id = s.id, n = "10") =>
+    handle(
+      new Request("https://example.test/api/replenishment/" + id + "/" + n),
+      db,
+      actor,
+    );
+  expect((await get(null)).status).toBe(401);
+  expect((await get(other)).status).toBe(403);
+  expect((await get(u, (await workspace(db, u)).stores[1].id)).status).toBe(
+    403,
+  );
+  expect((await get(u, s.id, "-1")).status).toBe(400);
+  await action("members", [{ email: other.email, role: "Publisher" }]);
+  expect((await get(other)).status).toBe(403);
+  const report = await (await get(u, s.id, "8")).json();
+  expect(report.result.threshold).toBe(8);
+  expect(
+    report.result.low.every((row: { available: number }) => row.available <= 8),
+  ).toBe(true);
+});
+it("combines batches, excludes expired units, protects CSV and handles year boundaries", async () => {
+  const { stockReport, reportCSV } = await import("../lib/stock-report");
+  const m = { ...s.inventory[0], name: "=Example", quantity: 4 };
+  const report = stockReport(
+    [
+      { ...m, batch: "B", expiry: "2027-01" },
+      { ...m, batch: "A", expiry: "2027-02" },
+      { ...m, batch: "@C", expiry: "2026-10" },
+      { ...m, name: "Other", expiry: "2027-05", quantity: 11 },
+    ],
+    8,
+    "2026-11-30",
+  );
+  expect(report.low).toHaveLength(1);
+  expect(report.low[0].available).toBe(8);
+  expect(report.batches.map((b) => [b.batch, b.expired])).toEqual([
+    ["@C", true],
+    ["B", false],
+  ]);
+  expect(reportCSV(report)).toContain("'=Example");
+  expect(reportCSV(report)).toContain("'@C");
+});
+it("keeps support replies inside the workspace and exposes only management events to administrators", async () => {
+  const reviewer = { ...actor("reviewer"), admin: true };
+  await action("support", "Help me check my plan");
+  await fresh();
+  const value = { id: s.tickets[0].id, reply: "Check your plan tab" };
+  await expect(action("resolve", value, other)).rejects.toMatchObject({
+    status: 403,
+  });
+  await action("resolve", value, reviewer);
+  await fresh();
+  expect(s.tickets[0]).toMatchObject({ reply: value.reply, closed: true });
+  expect(JSON.stringify(await publicPage(db, s.slug))).not.toContain(
+    value.reply,
+  );
+  await expect(
+    readExtra(db, other, ["platform", "history"]),
+  ).rejects.toMatchObject({ status: 403 });
+  const log = await readExtra(db, reviewer, ["platform", "history"]);
+  expect(log).toEqual([
+    { slug: s.slug, event: "resolve", created: expect.any(String) },
+  ]);
+  await expect(action("resolve", value, reviewer)).rejects.toMatchObject({
+    status: 409,
+  });
+});
+it("keeps owner pauses separate from platform suspensions", async () => {
+  const reviewer = { ...actor("operator"), admin: true };
+  await action("status", "Paused");
+  await fresh();
+  await expect(action("moderate", "Active", reviewer)).rejects.toMatchObject({
+    status: 403,
+  });
+  await action("status", "Active");
+  await fresh();
+  await action("moderate", "Paused", reviewer);
+  await fresh();
+  await expect(action("status", "Active")).rejects.toMatchObject({
+    status: 403,
+  });
+  await action("moderate", "Active", reviewer);
+  expect(await publicPage(db, s.slug)).not.toBeNull();
+});
+it("refuses manual payment recording in personal testing", async () => {
+  const mode = process.env.PERSONAL_TEST_ONLY;
+  try {
+    process.env.PERSONAL_TEST_ONLY = "true";
+    await expect(
+      action("payment", { ref: "Test", amount: 199 }),
+    ).rejects.toMatchObject({ status: 403 });
+    await fresh();
+    expect(s.payments).toHaveLength(0);
+  } finally {
+    if (mode === undefined) delete process.env.PERSONAL_TEST_ONLY;
+    else process.env.PERSONAL_TEST_ONLY = mode;
+  }
 });
