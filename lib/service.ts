@@ -7,6 +7,7 @@ import {
   checkSignature,
   fetchPayment,
   checkOrder,
+  checkConnection,
   webhookPayment,
   type TestOrder,
 } from "./razorpay";
@@ -885,6 +886,10 @@ const signedBody = confirmBody
   .strict();
 export async function billing(db: Db, u: Actor, action: string, body: unknown) {
   if (!paymentSetup().test || !u.admin) deny();
+  if (action === "connection") {
+    z.object({}).strict().parse(body);
+    return checkConnection();
+  }
   const signed = action === "verify" ? signedBody.parse(body) : null;
   const input =
     action === "order"

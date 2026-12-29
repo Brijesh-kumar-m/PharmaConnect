@@ -119,8 +119,17 @@ async function razorpay(path: string, body?: object): Promise<unknown> {
     if (res.ok) return await res.json();
     if (res.status === 401)
       throw new GatewayError(
-        "Razorpay rejected the test keys. Check the server configuration.",
+        "Razorpay rejected the test keys. Save both values from the same Test Mode pair in Vercel and redeploy.",
         503,
+      );
+    if (res.status === 403)
+      throw new GatewayError(
+        "Razorpay denied access. Check the account permissions and API restrictions.",
+        503,
+      );
+    if (!body && path.startsWith("orders?"))
+      throw new GatewayError(
+        "Could not verify the test connection. Try again later.",
       );
   } catch (err) {
     if (err instanceof GatewayError) throw err;
@@ -128,6 +137,19 @@ async function razorpay(path: string, body?: object): Promise<unknown> {
   throw new GatewayError(
     "Razorpay could not confirm the request. Check payment status before retrying.",
   );
+}
+export async function checkConnection() {
+  // Filter on a fresh receipt so the check neither creates an order nor lists merchant activity.
+  const data = await razorpay(
+    "orders?count=1&receipt=pc_" + randomUUID().replaceAll("-", ""),
+  );
+  if (
+    !z
+      .object({ entity: z.literal("collection"), items: z.array(z.unknown()) })
+      .safeParse(data).success
+  )
+    throw new GatewayError("Unexpected response from Razorpay.");
+  return { connected: true };
 }
 export async function createOrder(amount: number) {
   const receipt = "pc_" + randomUUID().replaceAll("-", "");

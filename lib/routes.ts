@@ -60,7 +60,7 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
     const payment =
       path.length === 2 &&
       path[0] === "payments" &&
-      ["order", "verify", "status", "cancel"].includes(path[1]);
+      ["order", "verify", "status", "cancel", "connection"].includes(path[1]);
     if (path[0] === "payments" && (!payment || req.method !== "POST"))
       return json({ error: "Unavailable" }, 404);
     if (rest && req.method === "GET")

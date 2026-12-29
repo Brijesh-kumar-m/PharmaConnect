@@ -85,6 +85,31 @@ export default function Console({
     [error, fail] = useState(""),
     [message, notify] = useState("");
   const [history, showHistory] = useState<Entry[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [connection, setConnection] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  async function checkKeys() {
+    setChecking(true);
+    setConnection(null);
+    try {
+      const check = await api("payments/connection", {});
+      if (!check.connected) throw Error("Connection unavailable.");
+      setConnection({
+        ok: true,
+        text: "Test keys verified. No payment or order was created.",
+      });
+    } catch (e) {
+      setConnection({
+        ok: false,
+        text:
+          e instanceof Error ? e.message : "Could not verify the test keys.",
+      });
+    } finally {
+      setChecking(false);
+    }
+  }
   async function run(job?: () => Promise<void>) {
     wait(true);
     fail("");
@@ -161,7 +186,13 @@ export default function Console({
           <details className="ops-readiness" style={{ margin: "0 0 22px" }}>
             <summary>
               Razorpay ·{" "}
-              {payments.test ? "Test keys configured" : "Test keys required"}
+              {!payments.test
+                ? "Test keys required"
+                : !connection
+                  ? "Test keys saved"
+                  : connection.ok
+                    ? "Test keys verified"
+                    : "Connection check failed"}
             </summary>
             <p>
               One-time plan payments only. Real charges are disabled. Start a
@@ -169,9 +200,30 @@ export default function Console({
             </p>
             <p>
               {payments.test
-                ? "Use your test account to confirm the first checkout."
+                ? "Check the server connection before starting checkout."
                 : "Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to the server environment and redeploy. Use test keys only."}
             </p>
+            {payments.test && (
+              <>
+                <button
+                  type="button"
+                  className="btn outline"
+                  disabled={checking}
+                  onClick={checkKeys}
+                >
+                  <RefreshCw size={15} />
+                  {checking ? "Checking…" : "Verify test keys"}
+                </button>
+                {connection && (
+                  <p
+                    role={connection.ok ? "status" : "alert"}
+                    style={{ color: connection.ok ? "#096a5a" : "#a52a23" }}
+                  >
+                    {connection.text}
+                  </p>
+                )}
+              </>
+            )}
             <p>
               {payments.webhook
                 ? "Webhook secret configured. Verify delivery in Razorpay."

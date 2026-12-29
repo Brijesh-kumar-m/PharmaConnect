@@ -1034,6 +1034,13 @@ describe("Razorpay personal test checkout", () => {
             "base64",
           ),
       );
+      if (url.startsWith(root + "orders?")) {
+        expect(options.method).toBe("GET");
+        expect(new URL(url).search).toMatch(
+          /^\?count=1&receipt=pc_[0-9a-f]{32}$/,
+        );
+        return Response.json({ entity: "collection", count: 0, items: [] });
+      }
       if (url === root + "orders") {
         const data = JSON.parse(String(options.body));
         expect(data).toEqual({
@@ -1075,6 +1082,36 @@ describe("Razorpay personal test checkout", () => {
     vi.stubEnv("RAZORPAY_KEY_SECRET", "");
     expect((await create()).status).toBe(403);
     expect(provider).not.toHaveBeenCalled();
+  });
+  it("allows only the tester to check credentials without creating a payment or exposing provider data", async () => {
+    expect((await call("connection", {}, null)).status).toBe(401);
+    expect((await call("connection", {}, { ...u, admin: false })).status).toBe(
+      403,
+    );
+    expect((await call("connection", {}, u, "https://other.test")).status).toBe(
+      403,
+    );
+    expect((await call("connection", { key: "override" })).status).toBe(400);
+    expect(provider).not.toHaveBeenCalled();
+    expect(await (await call("connection", {})).json()).toEqual({
+      connected: true,
+    });
+    expect(provider).toHaveBeenCalledTimes(1);
+    const after = await fresh();
+    expect(after.checkout).toBeUndefined();
+    expect(after.payments).toHaveLength(0);
+  });
+  it("keeps rejected keys and raw gateway errors private", async () => {
+    provider.mockResolvedValueOnce(
+      Response.json({ error: "synthetic-api-secret" }, { status: 401 }),
+    );
+    const denied = await call("connection", {});
+    expect(denied.status).toBe(503);
+    const message = await denied.text();
+    expect(message).toContain("Razorpay rejected");
+    expect(message).not.toContain("synthetic-api-secret");
+    provider.mockResolvedValueOnce(Response.json({}));
+    expect((await call("connection", {})).status).toBe(502);
   });
   it("keeps one pending order, verifies server-side and never activates twice", async () => {
     const end = Date.parse(s.planUntil!);

@@ -73,6 +73,7 @@ Authenticated mutations require same-origin JSON. Supply `store` and the current
 | GET | `/api/compliance` | Rules, checklist and alerts |
 | GET | `/api/qr` | Published address and SVG |
 | GET | `/api/public/:slug/stock` | Anonymous public projection. Demo allows sample-pharmacy only |
+| POST | `/api/payments/connection` | Private tester only. Checks API authentication using a read-only request with a unique receipt filter |
 | POST | `/api/payments/order` | Owner and tester, store, revision and plan |
 | POST | `/api/payments/verify` | Store, order ID, payment ID and checkout signature |
 | POST | `/api/payments/status`, `/api/payments/cancel` | Store and order ID. Cancel closes only an unpaid test order |
