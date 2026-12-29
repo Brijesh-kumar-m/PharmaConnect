@@ -9,6 +9,11 @@ export async function GET(req: Request) {
     (path === "/api/public/sample-pharmacy/stock" ? !demoEnabled : !configured)
   )
     return Response.json({ error: "Unavailable" }, { status: 404 });
+  if (path === "/api/payments/webhook") {
+    if (!configured)
+      return Response.json({ error: "Unavailable" }, { status: 404 });
+    return handle(req, database(), null);
+  }
   const u =
     !configured || path.startsWith("/api/public/") ? null : await identify();
   return handle(req, database(), u);

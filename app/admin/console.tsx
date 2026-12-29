@@ -45,6 +45,9 @@ const eventLabels: Record<string, string> = {
   approve: "Plan approved",
   decline: "Plan declined",
   payment: "Payment recorded",
+  "payment.test": "Razorpay test payment verified",
+  "checkout.test": "Test checkout opened",
+  "checkout.cancelled": "Test checkout cancelled",
   resolve: "Ticket resolved",
 };
 type Entry = { event: string; slug: string; created: string };
@@ -66,7 +69,13 @@ const queues = [
   ["Need support", CircleHelp, (r: Row) => openTickets(r).length > 0],
   ["Hospital plan", Building2, (r: Row) => activePlan(r) === "Hospital"],
 ] as const;
-export default function Console({ testing }: { testing: boolean }) {
+export default function Console({
+  testing,
+  payments,
+}: {
+  testing: boolean;
+  payments: { test: boolean; webhook: boolean };
+}) {
   const [rows, setRows] = useState<Row[] | null>(null),
     [queue, filter] = useState(0),
     [kind, setKind] = useState(""),
@@ -148,6 +157,28 @@ export default function Console({ testing }: { testing: boolean }) {
             <RefreshCw size={16} /> Refresh
           </button>
         </div>
+        {testing && (
+          <details className="ops-readiness" style={{ margin: "0 0 22px" }}>
+            <summary>
+              Razorpay ·{" "}
+              {payments.test ? "Test keys configured" : "Test keys required"}
+            </summary>
+            <p>
+              One-time plan payments only. Real charges are disabled. Start a
+              test in Owner workspace → Plans & billing.
+            </p>
+            <p>
+              {payments.test
+                ? "Use your test account to confirm the first checkout."
+                : "Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to the server environment and redeploy. Use test keys only."}
+            </p>
+            <p>
+              {payments.webhook
+                ? "Webhook secret configured. Verify delivery in Razorpay."
+                : "Optional webhook secret missing. Check pending payments in Plans & billing."}
+            </p>
+          </details>
+        )}
         <div className="ops-stats">
           {queues.map(([label, Icon, test], i) => (
             <button

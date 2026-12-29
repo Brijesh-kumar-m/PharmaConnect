@@ -4,15 +4,21 @@ The personal deployment uses Supabase in London, a restricted database role, ema
 
 ## Design and plan lifecycle
 
-Retail and hospital pharmacies each have four Basic and six additional Professional designs. The layout key lives in the profile JSON and immutable snapshots. A missing, expired or incompatible key resolves to the appropriate Basic layout. The owner can preview premium designs before approval. Only the server may approve a requested plan, with a fresh revision and administrator authorization. Professional and Hospital each run for 30 days from approval. Renewals extend an active term. A plan switch starts a new term. A downgrade leaves the published link intact. Rendering always checks the active plan. Subscription details are excluded from public data.
+Retail and hospital pharmacies each have four Basic and six additional Professional designs. The layout key lives in the profile JSON and immutable snapshots. A missing, expired or incompatible key resolves to the appropriate Basic layout. The owner can preview premium designs before approval. Manual requests require a fresh revision and administrator approval. The server can also activate a plan after confirming a test payment. Professional and Hospital each run for 30 days from approval. Renewals extend an active term. A plan switch starts a new term. A downgrade leaves the published link intact. Rendering always checks the active plan. Subscription details are excluded from public data.
 
 Personal access is checked before sending an email, during the PKCE callback and on every authenticated request. The short-lived verifier and access token are in HTTP-only cookies. The test administrator is the single verified email configured privately on the server. Storage uses owner JWTs and policies that verify both the account and store path. The database connection verifies the provider certificate and uses a dedicated role with no RLS bypass. Anonymous browsers cannot read draft data.
 
 ## Console and subscription boundaries
 
-The server checks the authenticated administrator on the /admin page, on both platform reads and for every management write. The directory returns store metadata and support tickets. It excludes owner records, inventory, documents and receipt details. The history query selects only the last 30 management actions, timestamps and store slugs. Approval, rejection, review, suspension and support actions use the same revision and transaction guards as owner updates. Personal mode blocks payment records. The operator cannot undo an owner pause. Owners cannot undo a platform suspension.
+The server checks the authenticated administrator on the /admin page, on both platform reads and for every management write. The directory returns store metadata and support tickets. It excludes owner records, inventory, documents and receipt details. The history query selects only the last 30 management actions, timestamps and store slugs. Approval, rejection, review, suspension and support actions use the same revision and transaction guards as owner updates. Personal mode blocks manual payment records and accepts verified test receipts only. The operator cannot undo an owner pause. Owners cannot undo a platform suspension.
 
 The /pricing page and workspace comparison share proposed rates. A Professional owner can publish two notice translations and up to four service locations. These optional fields live inside existing JSON profile and snapshot records. Older stores need no migration. Public reads recheck entitlement and project only the notice and counter display fields. Stock-only publication uses the last approved profile. Stock reports require active Professional or Hospital access and ownership of the requested store. The threshold defaults to 10 and can range from 1 to 10,000 units. Comparable batches share a name, strength, form, brand, generic name and manufacturer.
+
+### Personal Razorpay flow
+
+The signed-in tester must own the pharmacy. The server checks plan eligibility, computes INR in paise and saves the provider order ID with the selected plan. A callback signature uses the stored order ID. An optional webhook authenticates the unmodified request body with a separate secret. All settlement paths fetch provider data and require a captured payment with matching order, amount and currency and no recorded refund. The order is located through an immutable audit entry. Receipt creation, plan activation and a unique payment audit entry commit together with a revision check. Duplicate deliveries cannot extend a term twice. This uses the existing schema.
+
+Only the test key prefix is accepted. A closed tab can recover by polling the saved order. The app can discard an unpaid order locally after checking its status. Reconciliation for late captures on discarded orders, refunds after activation and disputes is required before commercial use.
 
 ### Hospital tier
 
@@ -67,8 +73,12 @@ Authenticated mutations require same-origin JSON. Supply `store` and the current
 | GET | `/api/compliance` | Rules, checklist and alerts |
 | GET | `/api/qr` | Published address and SVG |
 | GET | `/api/public/:slug/stock` | Anonymous public projection. Demo allows sample-pharmacy only |
+| POST | `/api/payments/order` | Owner and tester, store, revision and plan |
+| POST | `/api/payments/verify` | Store, order ID, payment ID and checkout signature |
+| POST | `/api/payments/status`, `/api/payments/cancel` | Store and order ID. Cancel closes only an unpaid test order |
+| POST | `/api/payments/webhook` | Signed raw provider JSON for payment.captured or order.paid. No browser session required |
 | GET | `/api/cron/reminders` | Disabled by default. An enabled job requires the operator's bearer secret |
 
 ## Separate work
 
-Custom-domain activation, automatic subscriptions, checkout, Razorpay webhooks, WhatsApp, barcode scanning, ERP, AI and native apps remain outside this pilot. Receipts represent manual entries and are not tax invoices. The personal workspace has no regulatory certification. Validate performance and privacy before processing real pharmacy records.
+Custom-domain activation, automatic subscriptions, live checkout, WhatsApp, barcode scanning, ERP, AI and native apps remain outside this pilot. Test receipts record simulations only. No tax invoices are issued. The personal workspace has no regulatory certification. Validate performance and privacy before processing real pharmacy records.

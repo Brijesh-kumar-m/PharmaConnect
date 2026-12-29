@@ -1,4 +1,5 @@
-import { it, expect, beforeEach, afterEach } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createHmac } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -954,4 +955,252 @@ it("reserves missing price reports for the active hospital owner and neutralises
   await action("approve", true);
   await fresh();
   expect((await get(u)).status).toBe(403);
+});
+
+describe("Razorpay personal test checkout", () => {
+  const site = "https://example.test",
+    orderId = "order_Test001",
+    paymentId = "pay_Test001";
+  const digest = (body: string, secret = "synthetic-api-secret") =>
+    createHmac("sha256", secret).update(body).digest("hex");
+  const call = (
+    action: string,
+    body: unknown,
+    user: Actor | null = u,
+    origin = site,
+  ) =>
+    handle(
+      new Request(site + "/api/payments/" + action, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify(body),
+      }),
+      db,
+      user,
+    );
+  const create = (plan = "Professional") =>
+    call("order", { store: s.id, rev: s.revision, plan });
+  const callback = () => ({
+    store: s.id,
+    orderId,
+    paymentId,
+    signature: digest(orderId + "|" + paymentId),
+  });
+  const hookBody = JSON.stringify({
+    event: "payment.captured",
+    payload: { payment: { entity: { id: paymentId, order_id: orderId } } },
+  });
+  const hook = (
+    raw = hookBody,
+    signature = digest(hookBody, "synthetic-hook-secret"),
+  ) =>
+    handle(
+      new Request(site + "/api/payments/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-razorpay-signature": signature,
+        },
+        body: raw,
+      }),
+      db,
+      null,
+    );
+  const captured = {
+    id: paymentId,
+    order_id: orderId,
+    amount: 39900,
+    currency: "INR",
+    captured: true,
+    status: "captured",
+    amount_refunded: 0,
+  };
+  let provider: ReturnType<typeof vi.fn>,
+    payment: Record<string, unknown>,
+    attempts: Record<string, unknown>[];
+  beforeEach(() => {
+    vi.stubEnv("DEMO_ONLY", "false");
+    vi.stubEnv("PERSONAL_TEST_ONLY", "true");
+    vi.stubEnv("RAZORPAY_KEY_ID", "rzp_test_Synthetic");
+    vi.stubEnv("RAZORPAY_KEY_SECRET", "synthetic-api-secret");
+    vi.stubEnv("RAZORPAY_WEBHOOK_SECRET", "synthetic-hook-secret");
+    payment = { ...captured };
+    attempts = [];
+    provider = vi.fn(async (url: string, options: RequestInit) => {
+      const root = "https://api.razorpay.com/v1/";
+      expect(new Headers(options.headers).get("authorization")).toBe(
+        "Basic " +
+          Buffer.from("rzp_test_Synthetic:synthetic-api-secret").toString(
+            "base64",
+          ),
+      );
+      if (url === root + "orders") {
+        const data = JSON.parse(String(options.body));
+        expect(data).toEqual({
+          currency: "INR",
+          receipt: expect.stringMatching(/^pc_[a-f0-9]{32}$/),
+          amount: expect.any(Number),
+          partial_payment: false,
+        });
+        return Response.json({ id: orderId, status: "created", ...data });
+      }
+      if (url === root + "payments/" + paymentId) return Response.json(payment);
+      if (url === root + "orders/" + orderId + "/payments")
+        return Response.json({ items: attempts });
+      throw Error("Unexpected provider request");
+    });
+    vi.stubGlobal("fetch", provider);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+  it("rejects outsiders, browser amounts, cross-site requests and live credentials", async () => {
+    const input = { store: s.id, plan: "Basic", rev: s.revision };
+    expect((await call("order", input, null)).status).toBe(401);
+    expect((await call("order", input, { ...other, admin: true })).status).toBe(
+      403,
+    );
+    expect((await call("order", input, { ...u, admin: false })).status).toBe(
+      403,
+    );
+    expect((await call("order", input, u, "https://other.test")).status).toBe(
+      403,
+    );
+    expect((await call("order", { ...input, amount: 1 })).status).toBe(400);
+    expect((await create("Hospital")).status).toBe(403);
+    vi.stubEnv("RAZORPAY_KEY_ID", "rzp_live_Synthetic");
+    expect((await create()).status).toBe(403);
+    vi.stubEnv("RAZORPAY_KEY_ID", "rzp_test_Synthetic");
+    vi.stubEnv("RAZORPAY_KEY_SECRET", "");
+    expect((await create()).status).toBe(403);
+    expect(provider).not.toHaveBeenCalled();
+  });
+  it("keeps one pending order, verifies server-side and never activates twice", async () => {
+    const end = Date.parse(s.planUntil!);
+    const init = await (await create()).json();
+    expect(init).toEqual({
+      key: "rzp_test_Synthetic",
+      amount: 39900,
+      plan: "Professional",
+      currency: "INR",
+      orderId,
+    });
+    expect((await (await create()).json()).orderId).toBe(orderId);
+    expect(provider).toHaveBeenCalledTimes(1);
+    await fresh();
+    expect(s.payments).toHaveLength(0);
+    await expect(action("request", "Basic")).rejects.toMatchObject({
+      status: 409,
+    });
+    expect(
+      (await call("verify", { ...callback(), signature: "0".repeat(64) }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await call("verify", { ...callback(), orderId: "order_Other" })).status,
+    ).toBe(404);
+    expect(provider).toHaveBeenCalledTimes(1);
+    const responses = await Promise.all([call("verify", callback()), hook()]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    expect((await call("verify", callback())).status).toBe(200);
+    expect((await hook()).status).toBe(200);
+    await fresh();
+    expect(s.checkout).toBeUndefined();
+    expect(s.payments).toHaveLength(1);
+    expect(s.payments[0]).toMatchObject({
+      ref: paymentId,
+      amount: 399,
+      mode: "test",
+      orderId,
+      plan: "Professional",
+    });
+    expect(Date.parse(s.planUntil!) - end).toBe(30 * 86400000);
+    expect(JSON.stringify(await publicPage(db, s.slug))).not.toMatch(
+      /pay_Test|order_Test|checkout|secret/,
+    );
+    expect(JSON.stringify(await workspace(db, u))).not.toMatch(
+      /synthetic-api-secret|synthetic-hook-secret/,
+    );
+  });
+  it.each([
+    { amount: 1 },
+    { currency: "USD" },
+    { order_id: "order_Other" },
+    { amount_refunded: 1 },
+    { id: "pay_Other" },
+  ])("rejects mismatched or refunded captures %j", async (patch) => {
+    await create();
+    payment = { ...captured, ...patch };
+    expect((await call("verify", callback())).ok).toBe(false);
+    expect((await fresh()).payments).toHaveLength(0);
+  });
+  it("authenticates the raw webhook and recovers after the browser closes", async () => {
+    await create();
+    expect((await hook(hookBody + " ")).status).toBe(400);
+    expect((await hook(hookBody, digest(hookBody))).status).toBe(400);
+    expect((await hook()).status).toBe(200);
+    expect((await fresh()).payments).toHaveLength(1);
+  });
+  it("allows cancellation only before a pending or captured payment", async () => {
+    expect((await (await create("Basic")).json()).amount).toBe(19900);
+    const order = { store: s.id, orderId };
+    payment = {
+      ...captured,
+      amount: 19900,
+      captured: false,
+      status: "authorized",
+    };
+    attempts = [payment];
+    expect((await (await call("verify", callback())).json()).state).toBe(
+      "pending",
+    );
+    expect((await (await call("cancel", order)).json()).state).toBe("pending");
+    expect((await fresh()).payments).toHaveLength(0);
+    attempts = [{ ...captured, amount: 19900 }];
+    expect((await (await call("status", order)).json()).state).toBe("captured");
+    expect((await fresh()).plan).toBe("Basic");
+    expect(s.payments[0].amount).toBe(199);
+  });
+  it("covers Hospital capture, eligibility, failure and cancellation", async () => {
+    await action("profile", {
+      ...s.profile,
+      type: "Hospital",
+      design: "rounds",
+    });
+    await fresh();
+    expect((await (await create("Hospital")).json()).amount).toBe(79900);
+    await fresh();
+    await expect(
+      action("profile", { ...s.profile, type: "Retail", design: "local" }),
+    ).rejects.toMatchObject({ status: 403 });
+    payment = { ...captured, amount: 79900, status: "failed", captured: false };
+    attempts = [payment];
+    expect((await (await call("verify", callback())).json()).state).toBe(
+      "failed",
+    );
+    expect(
+      (await (await call("cancel", { store: s.id, orderId })).json()).state,
+    ).toBe("cancelled");
+    expect((await fresh()).payments).toHaveLength(0);
+    expect(s.checkout).toBeUndefined();
+  });
+  it("never exposes the pending order to staff", async () => {
+    await action("members", [{ email: other.email, role: "Staff" }]);
+    await fresh();
+    await create();
+    await fresh();
+    expect(s.checkout?.orderId).toBe(orderId);
+    const staff = (await workspace(db, other)).stores[0];
+    expect(staff.checkout).toBeUndefined();
+    expect(
+      (
+        await call(
+          "status",
+          { store: s.id, orderId },
+          { ...other, admin: true },
+        )
+      ).status,
+    ).toBe(403);
+  });
 });

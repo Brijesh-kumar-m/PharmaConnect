@@ -78,6 +78,7 @@ import {
 } from "../lib/pharma";
 import { privatePilot, signOut } from "../lib/config";
 import { qrPNG, qrSVG } from "../lib/qr";
+import TestCheckout from "./test-checkout";
 import PlanComparison from "./plan-comparison";
 import { VisitorTools, ReviewReport, PriceReport } from "./pro-tools";
 import DesignPicker from "./design-picker";
@@ -306,12 +307,14 @@ export default function WorkspaceApp({
 
   const [guest, setGuest] = useState(demoOnly && !autoDemo),
     [admin, setAdmin] = useState(false),
+    [gateway, setGateway] = useState(false),
     [error, fail] = useState(""),
     [unsaved, dirty] = useState(false);
   const hydrate = (d: any) => {
     setWs(d.workspace);
     setUser(d.user);
     setAdmin(d.admin);
+    setGateway(!!d.razorpay?.test);
   };
   const openDemo = () => {
     try {
@@ -2150,10 +2153,25 @@ export default function WorkspaceApp({
                   Plan request declined · {s.declineReason}
                 </p>
               )}
+              {owner && admin && mode === "cloud" && (
+                <TestCheckout
+                  key={s.id}
+                  s={s}
+                  hi={lang}
+                  ready={gateway}
+                  busy={busy}
+                  wait={setBusy}
+                  refresh={async () => {
+                    const d = await api("workspace");
+                    if (!d) throw Error("Sign in to check this payment.");
+                    hydrate(d);
+                  }}
+                />
+              )}
               <PlanComparison
                 hi={lang}
                 workspace={s}
-                busy={busy}
+                busy={busy || !!s.checkout}
                 request={
                   owner && mode === "cloud"
                     ? (target) => {
@@ -2208,18 +2226,32 @@ export default function WorkspaceApp({
                   </b>
                   {s.payments.map((p) => (
                     <p key={p.ref}>
+                      {p.mode === "test" && <b>Razorpay test · {p.plan} · </b>}
                       {formatDate(p.date)} · {p.ref} · {currency(p.amount)}{" "}
                       <Button
                         onClick={() =>
                           download(
-                            "payment-receipt.txt",
+                            p.mode === "test"
+                              ? "razorpay-test-" + p.ref + ".txt"
+                              : "payment-receipt.txt",
                             [
-                              "PharmaConnect payment receipt",
+                              p.mode === "test"
+                                ? "PharmaConnect · TEST PAYMENT · No money charged"
+                                : "PharmaConnect payment receipt",
+                              ...(p.mode === "test"
+                                ? [
+                                    "Razorpay Test Mode",
+                                    p.plan || "",
+                                    p.orderId || "",
+                                  ]
+                                : []),
                               s.profile.name,
                               p.ref,
                               formatDate(p.date),
                               currency(p.amount),
-                              "Manual payment record. This receipt is not a GST tax invoice.",
+                              p.mode === "test"
+                                ? "Simulation only. No GST invoice issued."
+                                : "Manual payment record. This receipt is not a GST tax invoice.",
                             ].join("\n"),
                           )
                         }

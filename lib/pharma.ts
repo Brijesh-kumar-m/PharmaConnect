@@ -1,5 +1,6 @@
 import {
   counterLimits,
+  plans,
   designIds,
   displayDesign,
   professional,
@@ -124,8 +125,25 @@ export const storeSchema = z.object({
       }),
     )
     .default([]),
+  checkout: z
+    .object({
+      orderId: short,
+      plan: z.enum(plans),
+      amount: z.number().int().positive(),
+      created: z.string().datetime(),
+    })
+    .optional(),
   payments: z
-    .array(z.object({ date: short, ref: short, amount: money }))
+    .array(
+      z.object({
+        date: short,
+        ref: short,
+        amount: money,
+        orderId: short.optional(),
+        plan: z.enum(plans).optional(),
+        mode: z.literal("test").optional(),
+      }),
+    )
     .default([]),
   requested: short.default(""),
   declineReason: short.optional(),

@@ -1,3 +1,15 @@
+import {
+  paymentSetup,
+  orderId,
+  paymentId,
+  createOrder,
+  checkoutInfo,
+  checkSignature,
+  fetchPayment,
+  checkOrder,
+  webhookPayment,
+  type TestOrder,
+} from "./razorpay";
 import { personalMode } from "./access";
 import { priceReview, stockReport } from "./stock-report";
 import { z } from "zod";
@@ -22,6 +34,8 @@ import {
 } from "./pharma";
 import {
   activePlan,
+  rates,
+  type Plan,
   counterLimits,
   plans,
   available,
@@ -246,6 +260,7 @@ async function hydrate(db: Db, row: RecordRow, u: Actor, privileged = false) {
     s.members = [];
     s.notes = "";
     s.payments = [];
+    delete s.checkout;
     s.tickets = [];
   }
   return s;
@@ -386,6 +401,8 @@ export async function change(db: Db, u: Actor, raw: unknown) {
       revision: row.rev,
     });
   }
+  if (s.checkout && ["request", "approve"].includes(action))
+    throw new Failure("Finish or cancel the open test checkout first.", 409);
   const stamp = uid();
   const more: Query[] = [];
   let upload: { path: string; content: string; old?: string } | undefined;
@@ -412,7 +429,9 @@ export async function change(db: Db, u: Actor, raw: unknown) {
       s.profile = profileSchema.parse(value);
       if (
         s.profile.type !== "Hospital" &&
-        (activePlan(s) === "Hospital" || s.requested === "Hospital")
+        (activePlan(s) === "Hospital" ||
+          s.requested === "Hospital" ||
+          s.checkout?.plan === "Hospital")
       )
         throw new Failure(
           "Cancel the Hospital request or switch plans before changing pharmacy type.",
@@ -574,16 +593,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
       const nextPlan = z.enum(plans).parse(s.requested);
       if (nextPlan === "Hospital" && s.profile.type !== "Hospital")
         throw new Failure("Hospital plan requires a hospital pharmacy.", 403);
-      const renewing = activePlan(s) === nextPlan;
-      s.plan = nextPlan;
-      if (nextPlan !== "Basic") {
-        const start = renewing ? Date.parse(s.planUntil!) : Date.now();
-        s.planUntil = new Date(
-          start + subscriptionDays * 86400000,
-        ).toISOString();
-      } else {
-        delete s.planUntil;
-      }
+      applyPlan(s, nextPlan);
       s.requested = "";
       break;
     case "payment": {
@@ -658,7 +668,7 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
     if (!u.admin) deny();
     if (path[1] === "history")
       return db.all([
-        "SELECT p.slug,a.event,a.created FROM pc_audit a JOIN pc_pharmacies p ON p.id=a.store WHERE a.event IN ('moderate','verify','rules','approve','decline','payment','resolve') ORDER BY a.created DESC LIMIT 30",
+        "SELECT p.slug,a.event,a.created FROM pc_audit a JOIN pc_pharmacies p ON p.id=a.store WHERE a.event IN ('moderate','verify','rules','approve','decline','payment','resolve','checkout.test','checkout.cancelled','payment.test') ORDER BY a.created DESC LIMIT 30",
       ]);
     return (
       await db.all<{ data: string; rev: number; published: string | null }>([
@@ -767,4 +777,187 @@ export async function readExtra(db: Db, u: Actor, path: string[]) {
     ]);
   }
   throw new Failure("Unknown endpoint", 404);
+}
+
+function applyPlan(s: Store, plan: Plan) {
+  const start =
+    activePlan(s) === plan && s.planUntil
+      ? Math.max(Date.now(), Date.parse(s.planUntil))
+      : Date.now();
+  s.plan = plan;
+  if (plan === "Basic") delete s.planUntil;
+  else
+    s.planUntil = new Date(start + subscriptionDays * 86400000).toISOString();
+}
+type BillingRow = { data: string; rev: number; owner: string };
+const byOrder =
+  "SELECT p.data,p.rev,p.owner FROM pc_pharmacies p JOIN pc_audit a ON a.store=p.id WHERE a.id=? AND a.event='checkout.test'";
+const orderKey = (order: string) => "rzp:" + order;
+function billingStore(row: BillingRow) {
+  // Persist only the existing tenant metadata. Profile and inventory snapshots remain untouched.
+  return JSON.parse(row.data) as Store;
+}
+async function saveBilling(
+  db: Db,
+  row: BillingRow,
+  s: Store,
+  event: string,
+  actor: string,
+  eventId = uid(),
+) {
+  const stamp = uid();
+  const counts = await db.batch([
+    [
+      "UPDATE pc_pharmacies SET data=?,rev=rev+1,stamp=? WHERE id=? AND owner=? AND rev=?",
+      json(s),
+      stamp,
+      s.id,
+      row.owner,
+      row.rev,
+    ],
+    [
+      "INSERT INTO pc_audit(id,store,actor,event,created) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM pc_pharmacies WHERE id=? AND stamp=?)",
+      eventId,
+      s.id,
+      actor,
+      event,
+      now(),
+      s.id,
+      stamp,
+    ],
+  ]);
+  return !!counts[0];
+}
+async function settle(
+  db: Db,
+  order: TestOrder,
+  ref: string,
+  source: "owner" | "webhook",
+) {
+  // Both notifications may reach us at once. Only one revision can win and extend the plan.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const row = await one<BillingRow>(db, [byOrder, orderKey(order.orderId)]);
+    if (!row) throw new Failure("Order unavailable.", 404);
+    const s = billingStore(row);
+    const existing = s.payments.find((p) => p.orderId === order.orderId);
+    if (existing?.ref === ref) return { state: "captured" };
+    if (
+      existing ||
+      s.checkout?.orderId !== order.orderId ||
+      s.checkout.amount !== order.amount ||
+      s.checkout.plan !== order.plan ||
+      s.payments.some((p) => p.ref === ref)
+    )
+      throw new Failure("This order is no longer pending.", 409);
+    if (s.checkout.plan === "Hospital" && s.profile.type !== "Hospital")
+      throw new Failure("Hospital pharmacy required.", 403);
+    applyPlan(s, order.plan);
+    delete s.declineReason;
+    delete s.checkout;
+    s.payments.unshift({
+      date: now(),
+      ref,
+      orderId: order.orderId,
+      plan: order.plan,
+      mode: "test",
+      amount: order.amount / 100,
+    });
+    if (
+      await saveBilling(
+        db,
+        row,
+        s,
+        "payment.test",
+        source === "owner" ? row.owner : "razorpay",
+        "rzp-payment:" + ref,
+      )
+    )
+      return { state: "captured" };
+  }
+  throw new Failure("Record changed. Check payment status again.", 409);
+}
+const orderBody = z
+  .object({ store: id, rev: z.number().int(), plan: z.enum(plans) })
+  .strict();
+const confirmBody = z.object({ store: id, orderId }).strict();
+const signedBody = confirmBody
+  .extend({ paymentId, signature: z.string().max(128) })
+  .strict();
+export async function billing(db: Db, u: Actor, action: string, body: unknown) {
+  if (!paymentSetup().test || !u.admin) deny();
+  const signed = action === "verify" ? signedBody.parse(body) : null;
+  const input =
+    action === "order"
+      ? orderBody.parse(body)
+      : (signed ?? confirmBody.parse(body));
+  const row = await one<BillingRow>(db, [
+    "SELECT data,rev,owner FROM pc_pharmacies WHERE id=? AND owner=?",
+    input.store,
+    u.id,
+  ]);
+  if (!row) throw new Failure("Owner access required.", 403);
+  const s = billingStore(row);
+  if ("plan" in input) {
+    if (s.status !== "Active" || s.requested)
+      throw new Failure(
+        "Resolve the pending request or website pause first.",
+        409,
+      );
+    if (input.plan === "Hospital" && s.profile.type !== "Hospital") deny();
+    if (s.checkout) {
+      if (s.checkout.plan !== input.plan)
+        throw new Failure("Finish or cancel the existing order first.", 409);
+      return checkoutInfo(s.checkout);
+    }
+    if (row.rev !== input.rev)
+      throw new Failure("Refresh before opening checkout.", 409);
+    const amount = rates[input.plan] * 100;
+    const order = await createOrder(amount);
+    s.checkout = { plan: input.plan, orderId: order, amount, created: now() };
+    if (
+      !(await saveBilling(db, row, s, "checkout.test", u.id, orderKey(order)))
+    )
+      throw new Failure("Record changed. Refresh before retrying.", 409);
+    return checkoutInfo(s.checkout);
+  }
+  const prior = s.payments.find(
+    (p) => p.orderId === input.orderId && p.mode === "test",
+  );
+  if (prior) {
+    if (signed && signed.paymentId !== prior.ref)
+      throw new Failure("Payment reference mismatch.", 409);
+    return { state: "captured" };
+  }
+  const order = s.checkout;
+  if (!order || order.orderId !== input.orderId)
+    throw new Failure("Order not found.", 404);
+  if (signed) checkSignature(order, signed.paymentId, signed.signature);
+  const payment = signed
+    ? await fetchPayment(order, signed.paymentId)
+    : await checkOrder(order);
+  if (payment.state === "captured")
+    return settle(db, order, payment.id, "owner");
+  if (action === "cancel" && payment.state === "unpaid") {
+    delete s.checkout;
+    if (!(await saveBilling(db, row, s, "checkout.cancelled", u.id)))
+      throw new Failure("Refresh and check payment status.", 409);
+    return { state: "cancelled" };
+  }
+  return { state: payment.state };
+}
+export async function paymentHook(
+  db: Db,
+  raw: Buffer,
+  signature: string | null,
+) {
+  const p = webhookPayment(raw, signature);
+  if (!p) return { received: true };
+  const row = await one<BillingRow>(db, [byOrder, orderKey(p.order_id)]);
+  if (!row) return { received: true };
+  const order = billingStore(row).checkout;
+  if (!order || order.orderId !== p.order_id) return { received: true };
+  const payment = await fetchPayment(order, p.id);
+  if (payment.state === "pending") throw new Failure("Awaiting capture.", 503);
+  if (payment.state === "captured") await settle(db, order, p.id, "webhook");
+  return { received: true };
 }

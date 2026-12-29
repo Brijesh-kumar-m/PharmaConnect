@@ -1,3 +1,4 @@
+import { paymentSetup } from "../../lib/razorpay";
 import { notFound, redirect } from "next/navigation";
 import { configured, identify } from "../../lib/platform";
 import { personalMode } from "../../lib/access";
@@ -14,5 +15,5 @@ export default async function Admin() {
   const user = await identify();
   if (!user) redirect("/login");
   if (!user.admin) notFound();
-  return <Console testing={personalMode()} />;
+  return <Console payments={paymentSetup()} testing={personalMode()} />;
 }

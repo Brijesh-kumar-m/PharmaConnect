@@ -1,3 +1,4 @@
+import { GatewayError, paymentSetup } from "./razorpay";
 import {
   type Actor,
   type Db,
@@ -6,6 +7,8 @@ import {
   publicPage,
   readExtra,
   Failure,
+  billing,
+  paymentHook,
 } from "./service";
 import { routes, resource } from "./resources";
 import { appOrigin } from "./origin";
@@ -36,11 +39,34 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
           : await publicPage(db, path[1]);
       return page ? json(page) : json({ error: "Unavailable" }, 404);
     }
+    if (req.method === "POST" && url.pathname === "/api/payments/webhook") {
+      if (
+        !req.headers
+          .get("content-type")
+          ?.toLowerCase()
+          .startsWith("application/json")
+      )
+        return json({ error: "JSON required" }, 415);
+      if (Number(req.headers.get("content-length") || 0) > 256000)
+        return json({ error: "Too large" }, 413);
+      const raw = Buffer.from(await req.arrayBuffer());
+      if (raw.length > 256000) return json({ error: "Too large" }, 413);
+      return json(
+        await paymentHook(db, raw, req.headers.get("x-razorpay-signature")),
+      );
+    }
     if (!u) return json({ error: "Sign in required" }, 401);
     const rest = routes.has(path[0]);
+    const payment =
+      path.length === 2 &&
+      path[0] === "payments" &&
+      ["order", "verify", "status", "cancel"].includes(path[1]);
+    if (path[0] === "payments" && (!payment || req.method !== "POST"))
+      return json({ error: "Unavailable" }, 404);
     if (rest && req.method === "GET")
       return json(await resource(db, u, req, path, null));
     if (
+      (payment && req.method === "POST") ||
       (req.method === "POST" && path.length === 1 && path[0] === "workspace") ||
       (rest && ["POST", "PATCH", "DELETE"].includes(req.method))
     ) {
@@ -70,6 +96,7 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
       } catch {
         return json({ error: "Invalid JSON" }, 400);
       }
+      if (payment) return json(await billing(db, u, path[1], data));
       if (rest) return json(await resource(db, u, req, path, data));
       await change(db, u, data);
     } else if (req.method !== "GET")
@@ -79,13 +106,15 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
         workspace: await workspace(db, u),
         user: u.name,
         admin: u.admin,
+        razorpay: u.admin ? paymentSetup() : undefined,
       });
     const result = await readExtra(db, u, path);
     return result === undefined
       ? json({ error: "Not found" }, 404)
       : json({ result });
   } catch (e) {
-    if (e instanceof Failure) return json({ error: e.message }, e.status);
+    if (e instanceof Failure || e instanceof GatewayError)
+      return json({ error: e.message }, e.status);
     if (e instanceof ZodError)
       return json(
         {
