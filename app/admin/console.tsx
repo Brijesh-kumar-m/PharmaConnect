@@ -17,7 +17,7 @@ import {
 import { api } from "../extras";
 import { activePlan, professional, subscriptionDays } from "../../lib/designs";
 import { formatDate, ist, type Store } from "../../lib/pharma";
-import { signOut } from "../../lib/config";
+
 type Row = Pick<
   Store,
   | "id"
@@ -121,7 +121,7 @@ export default function Console({
         api("platform/history"),
       ]);
       if (!data) {
-        window.location.replace("/login");
+        window.location.replace("/admin/login");
         return;
       }
       setRows(data.result);
@@ -139,7 +139,7 @@ export default function Console({
   async function op(r: Row, action: string, value: unknown) {
     if (busy) return;
     await run(async () => {
-      await api("workspace", { action, store: r.id, rev: r.rev, value });
+      await api("platform/action", { action, store: r.id, rev: r.rev, value });
     });
   }
   const matches =
@@ -162,7 +162,7 @@ export default function Console({
           <a href="/">
             <ArrowLeft size={16} /> Owner workspace
           </a>
-          <a href={signOut}>Sign out</a>
+          <a href="/admin/login?action=out">Sign out</a>
         </div>
       </header>
       <div className="ops-wrap">

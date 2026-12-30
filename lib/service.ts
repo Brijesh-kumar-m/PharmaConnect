@@ -25,6 +25,7 @@ import {
   duplicate,
   ruleSchema,
   roleSchema,
+  memberIdentity,
   ready,
   requirements,
   publish,
@@ -55,7 +56,13 @@ export interface Db {
   all<T>(q: Query): Promise<T[]>;
   batch(rows: Query[]): Promise<number[]>;
 }
-export type Actor = { id: string; email: string; name: string; admin: boolean };
+export type Actor = {
+  id: string;
+  email: string;
+  name: string;
+  admin: boolean;
+  tester?: boolean;
+};
 export class Failure extends Error {
   constructor(
     message: string,
@@ -327,6 +334,15 @@ function checkDesign(s: Store) {
       403,
     );
 }
+export const platformActions = [
+  "rules",
+  "payment",
+  "resolve",
+  "decline",
+  "approve",
+  "moderate",
+  "verify",
+];
 export async function change(db: Db, u: Actor, raw: unknown) {
   const b = z
     .object({
@@ -368,15 +384,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
     id.parse(b.store),
   ]);
   if (!row) throw new Failure("Store not found", 404);
-  const privileged = [
-    "rules",
-    "payment",
-    "resolve",
-    "decline",
-    "approve",
-    "moderate",
-    "verify",
-  ].includes(action);
+  const privileged = platformActions.includes(action);
   if (privileged && !u.admin) deny();
   const s = await hydrate(db, row, u, privileged);
   if (action === "select") {
@@ -388,11 +396,13 @@ export async function change(db: Db, u: Actor, raw: unknown) {
   if (b.rev !== row.rev)
     throw new Failure("Store changed. Reload before saving.", 409);
   if (!privileged && s.role !== "Owner") {
-    if (!(
-      (action === "inventory" &&
-        (s.role === "Staff" || s.role === "Publisher")) ||
-      (["publish", "stock"].includes(action) && s.role === "Publisher")
-    ))
+    if (
+      !(
+        (action === "inventory" &&
+          (s.role === "Staff" || s.role === "Publisher")) ||
+        (["publish", "stock"].includes(action) && s.role === "Publisher")
+      )
+    )
       deny();
     // Do not erase fields withheld from the staff workspace.
     Object.assign(s, JSON.parse(row.data), {
@@ -496,7 +506,7 @@ export async function change(db: Db, u: Actor, raw: unknown) {
       s.members = z
         .array(
           z.object({
-            email: z.string().trim().email().max(254).toLowerCase(),
+            email: memberIdentity,
             role: roleSchema,
           }),
         )
@@ -506,7 +516,19 @@ export async function change(db: Db, u: Actor, raw: unknown) {
         s.members.some((m) => m.email === u.email) ||
         new Set(s.members.map((m) => m.email)).size !== s.members.length
       )
-        throw new Failure("Choose a different email for each staff member.");
+        throw new Failure("Choose a different account for each staff member.");
+      for (const { email } of s.members) {
+        if (
+          email.startsWith("@") &&
+          !(await one(db, [
+            "SELECT id FROM pc_customers WHERE username=?",
+            email.slice(1),
+          ]))
+        )
+          throw new Failure(
+            "Ask this staff member to create an account first.",
+          );
+      }
       break;
     case "document": {
       const doc = z
@@ -888,8 +910,9 @@ const signedBody = confirmBody
   .extend({ paymentId, signature: z.string().max(128) })
   .strict();
 export async function billing(db: Db, u: Actor, action: string, body: unknown) {
-  if (!paymentSetup().test || !u.admin) deny();
+  if (!paymentSetup().test || !(u.admin || u.tester)) deny();
   if (action === "connection") {
+    if (!u.admin) deny();
     z.object({}).strict().parse(body);
     return checkConnection();
   }

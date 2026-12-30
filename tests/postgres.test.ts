@@ -1,3 +1,12 @@
+import {
+  customerLogin,
+  customerSession,
+  operatorSession,
+  addSession,
+  revokeSession,
+  allowAttempt,
+} from "../lib/customer-auth";
+import { handle } from "../lib/routes";
 import { seed } from "../lib/pharma";
 import { deliver } from "../lib/reminders";
 import { PGlite } from "@electric-sql/pglite";
@@ -63,6 +72,69 @@ it("migrates PostgreSQL, publishes via adapter and enforces row-level security o
       ],
     ]);
     await p.exec("SET ROLE pc_workspace_srv");
+    const creds = { username: "Test_Account", password: "fixture alpha 123" },
+      ip = "local";
+    const created = await customerLogin(db, "register", creds, ip);
+    if (!("token" in created) || !created.recovery)
+      throw Error("Missing recovery");
+    const member = await customerSession(db, created.token);
+    if (!member) throw Error("No customer session");
+    expect(member).toMatchObject({ admin: false, email: "@test_account" });
+    expect((await workspace(db, member)).stores).toHaveLength(0);
+    expect(await operatorSession(db, created.token, member.id)).toBe(false);
+    await db.batch([addSession("dummy-operator", a.id, "operator", 900)]);
+    expect(await operatorSession(db, "dummy-operator", a.id)).toBe(true);
+    expect(await operatorSession(db, "dummy-operator", member.id)).toBe(false);
+    await db.batch([revokeSession("dummy-operator")]);
+    expect(await operatorSession(db, "dummy-operator", a.id)).toBe(false);
+    expect(
+      await customerLogin(
+        db,
+        "register",
+        { ...creds, username: "test_account" },
+        ip,
+      ),
+    ).toEqual({ error: "taken" });
+    expect(
+      await customerLogin(
+        db,
+        "login",
+        { ...creds, password: "wrong example password" },
+        ip,
+      ),
+    ).toEqual({ error: "invalid" });
+    const second = await customerLogin(db, "login", creds, ip);
+    if (!("token" in second)) throw Error("Missing login");
+    const reset = {
+      ...creds,
+      password: "fixture beta 456",
+      recovery: created.recovery,
+    };
+    expect(
+      await customerLogin(db, "reset", { ...reset, recovery: "invalid" }, ip),
+    ).toEqual({ error: "invalid" });
+    expect(await customerSession(db, created.token)).toEqual(member);
+    const fresh = await customerLogin(db, "reset", reset, ip);
+    if (!("token" in fresh)) throw Error("No new session");
+    expect(fresh.recovery).not.toEqual(created.recovery);
+    expect(await customerSession(db, second.token)).toBeNull();
+    expect(await customerSession(db, created.token)).toBeNull();
+    expect(await customerLogin(db, "reset", reset, ip)).toEqual({
+      error: "invalid",
+    });
+    expect(await customerSession(db, fresh.token)).toEqual(member);
+    await db.batch([revokeSession(fresh.token)]);
+    expect(await customerSession(db, fresh.token)).toBeNull();
+    for (let i = 0; i < 11; i++)
+      expect(await allowAttempt(db, "login", ip, "other")).toBe(i < 10);
+    for (const actor of [member, a]) {
+      const req = new Request("https://example.test/api/platform/action", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "create", value: {} }),
+      });
+      expect((await handle(req, db, actor)).status).toBe(403);
+    }
     const s = (await workspace(db, a)).stores[0];
     await change(db, a, {
       store: s.id,
@@ -77,6 +149,23 @@ it("migrates PostgreSQL, publishes via adapter and enforces row-level security o
       value: true,
     });
     expect((await publicPage(db, s.slug))?.items).toHaveLength(5);
+    await expect(
+      change(db, member, {
+        action: "approve",
+        store: s.id,
+        rev: 3,
+        value: true,
+      }),
+    ).rejects.toThrow("Access denied");
+    await change(db, a, {
+      action: "members",
+      store: s.id,
+      rev: 3,
+      value: [{ email: "@test_account", role: "Staff" }],
+    });
+    expect((await workspace(db, member)).stores[0].role).toBe("Staff");
+    await change(db, a, { action: "members", store: s.id, rev: 4, value: [] });
+    expect((await workspace(db, member)).stores).toHaveLength(0);
     await expect(p.exec("DELETE FROM pc_versions")).rejects.toThrow();
     await p.exec("RESET ROLE");
     const notice = {
@@ -102,6 +191,10 @@ it("migrates PostgreSQL, publishes via adapter and enforces row-level security o
       "INSERT INTO medicine_master(name,active) VALUES ('Example reference',true),('Draft reference',false)",
     );
     await p.exec("SET demo.uid TO 'qa';SET ROLE authenticated;");
+    await expect(p.exec("SELECT * FROM pharma.pc_customers")).rejects.toThrow();
+    await expect(
+      p.exec("SELECT * FROM pharma.pc_login_sessions"),
+    ).rejects.toThrow();
     expect(
       (await p.query("select * from compliance_checks")).rows.length,
     ).toBeGreaterThan(0);
@@ -162,11 +255,15 @@ it("migrates PostgreSQL, publishes via adapter and enforces row-level security o
       ]),
     ).rejects.toThrow();
     await p.exec("RESET ROLE; SET ROLE anon;");
+    await expect(p.exec("SELECT * FROM pharma.pc_customers")).rejects.toThrow();
+    await expect(
+      p.exec("SELECT * FROM pharma.pc_login_sessions"),
+    ).rejects.toThrow();
     await expect(p.exec("SELECT * FROM pharma.pc_versions")).rejects.toThrow();
   } finally {
     await p.close();
   }
-});
+}, 20000);
 
 it("binds pre-serialized stock as text before the driver converts it to JSONB", () => {
   const { sql, params } = pg([

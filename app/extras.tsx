@@ -200,7 +200,7 @@ export function Extras({
           <section className="panel">
             <h2>Staff access</h2>
             <p>
-              Use a verified account email. Staff can update inventory.
+              Enter an existing @username or verified email. Staff can update inventory.
               Publishers can also publish. Viewers can read draft stock and
               profiles.
             </p>
@@ -215,8 +215,8 @@ export function Extras({
               <input
                 required
                 name="email"
-                type="email"
-                placeholder="Staff email"
+                type="text"
+                placeholder="@username or email"
               />
               <select name="role" aria-label="Staff role">
                 <option>Viewer</option>

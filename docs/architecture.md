@@ -1,12 +1,14 @@
 # PharmaConnect architecture and pilot checklist
 
-The personal deployment uses Supabase in London, a restricted database role, email-link authentication and a single authorized tester. A visitor may preview illustrative designs without an account. Only published store data is public. The separate browser sandbox is disabled on the personal deployment.
+The personal deployment uses Supabase in London, a restricted database role, public customer registration and a separate verified operator login. A visitor may preview illustrative designs without an account. Only published store data is public. The separate browser sandbox is disabled on the personal deployment.
 
 ## Design and plan lifecycle
 
 Retail and hospital pharmacies each have four Basic and six additional Professional designs. The layout key lives in the profile JSON and immutable snapshots. A missing, expired or incompatible key resolves to the appropriate Basic layout. The owner can preview premium designs before approval. Manual requests require a fresh revision and administrator approval. The server can also activate a plan after confirming a test payment. Professional and Hospital each run for 30 days from approval. Renewals extend an active term. A plan switch starts a new term. A downgrade leaves the published link intact. Rendering always checks the active plan. Subscription details are excluded from public data.
 
-Personal access is checked before sending an email, during the PKCE callback and on every authenticated request. The short-lived verifier and access token are in HTTP-only cookies. The test administrator is the single verified email configured privately on the server. Storage uses owner JWTs and policies that verify both the account and store path. The database connection verifies the provider certificate and uses a dedicated role with no RLS bypass. Anonymous browsers cannot read draft data.
+Customers sign up at `/signup` and sign in at `/login`. Passwords use salted scrypt. Only digests of random recovery codes and 12-hour session IDs are persisted. Recovery rotates the code and invalidates all prior sessions. Keep the code in a password manager. The API limits requests by IP and username over ten-minute windows. The stored customer ID is an independent UUID with a customer prefix. A registered @username is a staff identifier separate from verified email identities. Customer document uploads use owner-only reads of the private PostgreSQL document table. Use fictional details and files during testing.
+
+The existing email workspace uses `/login?action=email`. The operator signs in separately at `/admin/login`. The two sessions have independent cookies and sign-out controls. Only a verified operator callback registers the server-side session needed by the developer console. Email access is checked before sending an email, during the PKCE callback and on every authenticated request. The short-lived verifier and access token are in HTTP-only cookies. The test administrator is the single verified email configured privately on the server. Email accounts use Supabase Storage with owner JWTs and policies that verify both the account and store path. The database connection verifies the provider certificate and uses a dedicated role with no RLS bypass. Anonymous browsers cannot read draft data.
 
 ## Console and subscription boundaries
 
@@ -33,7 +35,7 @@ The hospital owner can request `GET /api/price-review/{store}` on the Hospital p
 | 1 | Next.js project | App Router, TypeScript, local fonts, responsive CSS and production build | Monitor real traffic and errors |
 | 2 | Supabase schema | Three migrations exercised on embedded PostgreSQL, including tenant keys, indexes, private schema and reporting views | Rehearse backup and restore, and test real Storage operations |
 | 3 | Authentication and row policies | Server-validated Supabase user, verified email, HTTP-only cookie, simulated authenticated and anonymous role tests | Confirm live sign-up, sign-out, confirmation links and session expiry |
-| 4 | Registration and onboarding | Email link login in personal mode. Retail and hospital onboarding begin with an empty workspace | Run onboarding with a consenting pilot owner |
+| 4 | Registration and onboarding | Username registration and legacy email links. Retail and hospital onboarding begin with an empty workspace | Run onboarding with a consenting pilot owner |
 | 5 | Licence and pharmacist | Expiry and photo checks, private bucket adapter, owner-only 60-second download links. Tests use a fake file store | Verify live object policies, links, retention and deletion |
 | 6 | Inventory | Draft CRUD, filters, batches, expiry, low stock, revisions and 3,000-row tests | Test real export formats using anonymized samples |
 | 7 | Excel import | XLSX workbook round trip and CSV browser flow. Mapping, row preview, duplicate and invalid-value checks | Test the target pharmacies' spreadsheets |
@@ -54,7 +56,7 @@ The application is a modular monolith. The App Router serves the marketing site,
 - Owner, viewer, staff and publisher roles are store-specific. Staff can update stock. Publishers can additionally publish reviewed stock using the last approved profile. Only the owner publishes profile changes and the initial website. A platform administrator moderates websites and rules without general inventory editing rights.
 - A revision check and transaction protect each write. The live version belongs to the same pharmacy through a composite foreign key. Immutable stock versions reference the reviewer. The published web page never reads draft quantities. Hospital disclosure requires a published price policy that still allows it.
 - Normalized tenant tables hold inventories, memberships, versions, documents and audit entries. Profile, rule and manual plan data use tenant-scoped JSON with security-invoker reporting views. The shared reference catalogue is empty until curated separately. There is no automatic sharing of private stock.
-- The private Auth cookie expires with the access token. Sign in again after expiry. Local sign-out clears that browser's cookie. Email grants take effect for verified members without automatically sending invitations.
+- The email Auth cookie expires with the access token. Sign in again after expiry. Customer and operator sign-out revoke their respective database sessions. Email grants take effect for verified members without automatically sending invitations.
 - The scheduled handler is off by default. It checks India calendar dates, skips templates and suspended stores, leases delivery records and uses provider idempotency keys. The job cannot publish a snapshot. Configure only after checking consent, quotas and operations.
 
 ## HTTP contracts
@@ -63,6 +65,10 @@ Authenticated mutations require same-origin JSON. Supply `store` and the current
 
 | Method | Route | Data |
 | --- | --- | --- |
+| POST | `/api/customer` | Same-origin JSON with register, login or reset action, username, password and recovery code on reset |
+| POST | `/api/auth` | Form-encoded verified email login or portal-specific sign-out |
+| GET | `/api/platform`, `/api/platform/history` | Operator session required |
+| POST | `/api/platform/action` | Operator-only changes with store ID and expected revision |
 | POST | `/api/pharmacies` | Full profile |
 | GET, PATCH | `/api/pharmacies/current` | Store identity and revision or partial profile |
 | GET, POST | `/api/inventory` | Search with q, offset and limit or submit an item |
@@ -73,7 +79,7 @@ Authenticated mutations require same-origin JSON. Supply `store` and the current
 | GET | `/api/compliance` | Rules, checklist and alerts |
 | GET | `/api/qr` | Published address and SVG |
 | GET | `/api/public/:slug/stock` | Anonymous public projection. Demo allows sample-pharmacy only |
-| POST | `/api/payments/connection` | Private tester only. Checks API authentication using a read-only request with a unique receipt filter |
+| POST | `/api/payments/connection` | Developer login required. Checks API authentication using a read-only request with a unique receipt filter |
 | POST | `/api/payments/order` | Owner and tester, store, revision and plan |
 | POST | `/api/payments/verify` | Store, order ID, payment ID and checkout signature |
 | POST | `/api/payments/status`, `/api/payments/cancel` | Store and order ID. Cancel closes only an unpaid test order |

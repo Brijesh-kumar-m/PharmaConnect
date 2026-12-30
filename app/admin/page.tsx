@@ -12,8 +12,8 @@ export const metadata = {
 };
 export default async function Admin() {
   if (!configured) notFound();
-  const user = await identify();
-  if (!user) redirect("/login");
+  const user = await identify(true);
+  if (!user) redirect("/admin/login");
   if (!user.admin) notFound();
   return <Console payments={paymentSetup()} testing={personalMode()} />;
 }

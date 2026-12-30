@@ -313,14 +313,14 @@ export default function WorkspaceApp({
     [processingImage, setProcessingImage] = useState(false);
 
   const [guest, setGuest] = useState(demoOnly && !autoDemo),
-    [admin, setAdmin] = useState(false),
+    [tester, setTester] = useState(false),
     [gateway, setGateway] = useState(false),
     [error, fail] = useState(""),
     [unsaved, dirty] = useState(false);
   const hydrate = (d: any) => {
     setWs(d.workspace);
     setUser(d.user);
-    setAdmin(d.admin);
+    setTester(!!d.razorpay);
     setGateway(!!d.razorpay?.test);
   };
   const openDemo = () => {
@@ -531,11 +531,6 @@ export default function WorkspaceApp({
     return (
       <main className="empty-screen">
         <section className="panel pc-onboarding">
-          {admin && (
-            <a className="btn outline" href="/admin">
-              <ShieldCheck size={16} /> Developer console
-            </a>
-          )}
           <h1>Register a pharmacy</h1>
           <p>
             Choose your pharmacy type. Complete the checklist before publishing.
@@ -1126,22 +1121,6 @@ export default function WorkspaceApp({
         </nav>
         <div className="nav-label">{t("PLATFORM", "प्लेटफॉर्म")}</div>
         <nav>
-          {admin && (
-            <button
-              onClick={() => {
-                if (
-                  !processingImage &&
-                  !busy &&
-                  (!pendingChanges ||
-                    confirm("Leave without saving your draft?"))
-                )
-                  location.assign("/admin");
-              }}
-            >
-              <ShieldCheck size={19} />
-              <span>{t("Developer console", "डेवलपर कंसोल")}</span>
-            </button>
-          )}
           {nav.slice(9).map(([id, Icon, en, hi]) => (
             <button
               key={id}
@@ -2439,7 +2418,7 @@ export default function WorkspaceApp({
                   Plan request declined · {s.declineReason}
                 </p>
               )}
-              {owner && admin && mode === "cloud" && (
+              {owner && tester && mode === "cloud" && (
                 <TestCheckout
                   key={s.id}
                   s={s}
@@ -2489,11 +2468,6 @@ export default function WorkspaceApp({
                       >
                         Cancel request
                       </Button>
-                    )}
-                    {admin && (
-                      <a className="btn primary" href="/admin">
-                        Review in developer console
-                      </a>
                     )}
                   </div>
                 )}
@@ -2635,11 +2609,6 @@ export default function WorkspaceApp({
                   </Button>
                 </div>
               </Section>
-              {admin && (
-                <a className="btn outline" href="/admin">
-                  Developer console & launch checklist
-                </a>
-              )}
             </>
           )}
           {tab === "home" && (

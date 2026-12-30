@@ -12,6 +12,10 @@ export async function GET() {
           `SELECT
           has_table_privilege(current_user,'pharma.pc_pharmacies','INSERT')
           AND has_table_privilege(current_user,'pharma.pc_accounts','UPDATE')
+          AND has_table_privilege(current_user,'pharma.pc_customers','INSERT')
+          AND has_table_privilege(current_user,'pharma.pc_login_sessions','DELETE')
+          AND NOT has_table_privilege('authenticated','pharma.pc_customers','SELECT')
+          AND NOT has_table_privilege('anon','pharma.pc_login_sessions','SELECT')
           AND NOT has_table_privilege(current_user,'pharma.pc_versions','DELETE')
           AND NOT has_table_privilege('authenticated','pharma.pc_pharmacies','UPDATE')
           AND (SELECT count(*) FROM pg_policies WHERE tablename='objects'

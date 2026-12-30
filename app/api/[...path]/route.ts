@@ -14,9 +14,17 @@ export async function GET(req: Request) {
       return Response.json({ error: "Unavailable" }, { status: 404 });
     return handle(req, database(), null);
   }
+  const operator =
+    path === "/api/platform" ||
+    path.startsWith("/api/platform/") ||
+    path === "/api/payments/connection";
   const u =
-    !configured || path.startsWith("/api/public/") ? null : await identify();
-  return handle(req, database(), u);
+    !configured || path.startsWith("/api/public/")
+      ? null
+      : await identify(operator);
+  const db = database();
+  if (u?.id.startsWith("customer-")) db.vault = undefined;
+  return handle(req, db, u);
 }
 export const POST = GET,
   PATCH = GET,

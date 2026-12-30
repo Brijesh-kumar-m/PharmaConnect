@@ -166,8 +166,8 @@ export function Landing({
                   </>
                 ) : (
                   <>
-                    <a className="shop-cta" href="/login">
-                      {t("Open workspace", "डैशबोर्ड खोलें")}{" "}
+                    <a className="shop-cta" href="/signup">
+                      {t("Create account", "अकाउंट बनाएँ")}{" "}
                       <ArrowRight size={17} />
                     </a>
                     <a className="shop-cta alt" href="#templates">
@@ -183,8 +183,8 @@ export function Landing({
                       "केवल काल्पनिक जानकारी डालें। बदलाव इसी ब्राउज़र में रहते हैं।",
                     )
                   : t(
-                      "Personal testing · Authorized account only",
-                      "निजी परीक्षण · सिर्फ़ अधिकृत अकाउंट",
+                      "Free testing · Use sample details only",
+                      "मुफ़्त परीक्षण · केवल उदाहरण के लिए जानकारी डालें",
                     )}
               </small>
             </section>

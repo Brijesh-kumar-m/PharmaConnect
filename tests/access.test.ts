@@ -103,3 +103,54 @@ it("rejects unverified or unrelated users even when the auth provider returned a
     expect(r.headers.has("set-cookie")).toBe(false);
   }
 });
+
+it("only requests a developer link for the configured operator and never creates an operator", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({}));
+  vi.stubGlobal("fetch", fetcher);
+  const { POST } = await import("../app/api/auth/route");
+  const wrong = await POST(form("someone@example.test", "operator"));
+  expect(wrong.headers.get("location")).toBe("/admin/login?reason=sent");
+  expect(fetcher).not.toHaveBeenCalled();
+  const ok = await POST(form(email, "operator"));
+  expect(JSON.parse(fetcher.mock.calls[0][1].body).create_user).toBe(false);
+  expect(ok.headers.get("set-cookie")).toContain("pc_flow=operator.");
+  const { sessionResponse } = await import("../lib/login");
+  vi.stubEnv("ADMIN_USER_ID", "approved-id");
+  const token = { access_token: "synthetic", expires_in: 3600 };
+  expect(
+    sessionResponse(
+      { id: "wrong", email, email_confirmed_at: "today" },
+      token,
+      true,
+    ).headers.has("set-cookie"),
+  ).toBe(false);
+  const session = sessionResponse(
+    { id: "approved-id", email, email_confirmed_at: "today" },
+    token,
+    true,
+  );
+  expect(session.headers.get("location")).toBe("/admin");
+  expect(session.headers.get("set-cookie")).toContain("pc_operator=");
+  expect(session.headers.get("set-cookie")).not.toContain("pc_auth=");
+});
+it("rejects cross-site or privilege-bearing signup payloads before opening a database connection", async () => {
+  const { POST } = await import("../app/api/customer/route");
+  const payload = {
+    username: "user_one",
+    password: "example only fixture",
+    action: "register",
+    admin: true,
+  };
+  for (const src of ["https://wrong.example.test", origin]) {
+    const r = await POST(
+      new Request(origin + "/api/customer", {
+        method: "POST",
+        headers: { origin: src, "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+    );
+    expect(r.status).toBe(src === origin ? 400 : 403);
+    expect(r.headers.has("set-cookie")).toBe(false);
+    expect(r.headers.get("cache-control")).toContain("no-store");
+  }
+});

@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
-import { cookieName } from "./platform";
-import { permittedEmail } from "./access";
+import { operatorCookie, cookieName } from "./platform";
+import { operatorIdentity, permittedEmail } from "./access";
 
 export const flowCookie = "pc_flow";
 export const cookieOptions = {
@@ -50,18 +50,22 @@ export function emailLogin(initial = "") {
 }
 
 export function sessionResponse(
-  user: { email?: string; email_confirmed_at?: string } | null,
+  user: { id?: string; email?: string; email_confirmed_at?: string } | null,
   session: { access_token: string; expires_in: number } | null,
+  operator = false,
 ) {
   if (
     !session ||
     !user?.email_confirmed_at ||
     !user.email ||
-    !permittedEmail(user.email)
+    !permittedEmail(user.email) ||
+    (operator && !operatorIdentity(user.id || "", user.email))
   )
-    return go("/login?reason=invalid");
-  const r = go("/");
-  r.cookies.set(cookieName, session.access_token, {
+    return go(
+      operator ? "/admin/login?reason=invalid" : "/login?reason=invalid",
+    );
+  const r = go(operator ? "/admin" : "/");
+  r.cookies.set(operator ? operatorCookie : cookieName, session.access_token, {
     ...cookieOptions,
     maxAge: session.expires_in,
   });

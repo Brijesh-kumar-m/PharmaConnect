@@ -84,6 +84,14 @@ export const defaults = {
   photo: true,
   prices: true,
 };
+export const memberIdentity = z
+  .string()
+  .trim()
+  .max(254)
+  .toLowerCase()
+  .pipe(
+    z.union([z.string().email(), z.string().regex(/^@[a-z][a-z0-9_]{3,31}$/)]),
+  );
 export const roleSchema = z.enum(["Viewer", "Staff", "Publisher"]);
 export const storeSchema = z.object({
   id: short,
@@ -113,7 +121,7 @@ export const storeSchema = z.object({
     .default("Pending"),
   document: short.default(""),
   members: z
-    .array(z.object({ email: z.string().email(), role: roleSchema }))
+    .array(z.object({ email: memberIdentity, role: roleSchema }))
     .default([]),
   tickets: z
     .array(

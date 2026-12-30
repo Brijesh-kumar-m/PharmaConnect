@@ -1,4 +1,5 @@
-import { permittedEmail, personalMode } from "./access";
+import { customerSession, operatorSession } from "./customer-auth";
+import { operatorIdentity, permittedEmail, personalMode } from "./access";
 import { vault } from "./vault";
 import postgres from "postgres";
 import { createClient } from "@supabase/supabase-js";
@@ -7,7 +8,8 @@ import type { Db, Query } from "./service";
 import { pg } from "../production/sql";
 
 export const baseDomain = process.env.BASE_DOMAIN || "";
-export const cookieName = "pc_auth";
+export const cookieName = "pc_auth",
+  operatorCookie = "pc_operator";
 export function authentication() {
   return createClient(
     process.env.SUPABASE_URL!,
@@ -21,9 +23,13 @@ export function authentication() {
     },
   );
 }
-export async function identify() {
-  const token = (await cookies()).get(cookieName)?.value;
+export async function identify(operator = false) {
+  const token = (await cookies()).get(
+    operator ? operatorCookie : cookieName,
+  )?.value;
   if (!token) return null;
+  if (token.startsWith("pc1."))
+    return operator ? null : customerSession(database(), token);
   const {
     data: { user },
     error,
@@ -35,11 +41,18 @@ export async function identify() {
     !permittedEmail(user.email)
   )
     return null;
+  const tester = operatorIdentity(user.id, user.email);
+  if (
+    operator &&
+    (!tester || !(await operatorSession(database(), token, user.id)))
+  )
+    return null;
   return {
     id: user.id,
     email: user.email.toLowerCase(),
     name: user.email.split("@")[0],
-    admin: personalMode() || user.id === process.env.ADMIN_USER_ID,
+    admin: operator,
+    tester,
   };
 }
 let pool: ReturnType<typeof postgres> | undefined;

@@ -9,6 +9,7 @@ import {
   Failure,
   billing,
   paymentHook,
+  platformActions,
 } from "./service";
 import { routes, resource } from "./resources";
 import { appOrigin } from "./origin";
@@ -56,6 +57,8 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
       );
     }
     if (!u) return json({ error: "Sign in required" }, 401);
+    const management =
+      req.method === "POST" && url.pathname === "/api/platform/action";
     const rest = routes.has(path[0]);
     const payment =
       path.length === 2 &&
@@ -66,6 +69,7 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
     if (rest && req.method === "GET")
       return json(await resource(db, u, req, path, null));
     if (
+      management ||
       (payment && req.method === "POST") ||
       (req.method === "POST" && path.length === 1 && path[0] === "workspace") ||
       (rest && ["POST", "PATCH", "DELETE"].includes(req.method))
@@ -96,6 +100,12 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
       } catch {
         return json({ error: "Invalid JSON" }, 400);
       }
+      if (management) {
+        if (!u.admin || !platformActions.includes(data?.action))
+          return json({ error: "Access denied" }, 403);
+        await change(db, u, data);
+        return json({ ok: true });
+      }
       if (payment) return json(await billing(db, u, path[1], data));
       if (rest) return json(await resource(db, u, req, path, data));
       await change(db, u, data);
@@ -106,7 +116,7 @@ export async function handle(req: Request, db: Db, u: Actor | null) {
         workspace: await workspace(db, u),
         user: u.name,
         admin: u.admin,
-        razorpay: u.admin ? paymentSetup() : undefined,
+        razorpay: u.admin || u.tester ? paymentSetup() : undefined,
       });
     const result = await readExtra(db, u, path);
     return result === undefined

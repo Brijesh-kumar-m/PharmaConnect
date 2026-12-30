@@ -928,3 +928,77 @@ body:has(.pc-window[open]) {
 .pc-onboarding .form-grid {
   grid-template-columns: 1fr;
 }
+.pc-login {
+  padding: 28px 0;
+  color: #163b36;
+}
+.pc-login header {
+  display: grid;
+  gap: 8px;
+}
+.pc-login h1 {
+  font-size: clamp(24px, 5vw, 30px);
+  line-height: 1.18;
+  letter-spacing: -0.04em;
+  margin: 0;
+}
+.pc-login p,
+.pc-login small {
+  line-height: 1.55;
+  margin: 0;
+  color: #45635f;
+}
+.pc-login small {
+  font-size: 12px;
+  font-weight: 500;
+}
+.pc-login .pc-help,
+.pc-login .pc-switch a,
+.pc-login .pc-secondary {
+  font-size: 14px;
+  color: #00695c;
+  font-weight: 700;
+}
+.pc-help {
+  justify-self: end;
+  margin-top: -6px;
+}
+.pc-switch,
+.pc-secondary {
+  text-align: center;
+  font-size: 14px;
+}
+.pc-secondary {
+  border-top: 1px solid #e0ebe9;
+  padding-top: 18px;
+}
+.pc-login [role="alert"] {
+  background: #fff0ed;
+  border-radius: 10px;
+  color: #a63527;
+  padding: 12px;
+  font-size: 14px;
+}
+.pc-recovery {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: #eff8f5;
+  border-radius: 12px;
+  padding: 16px;
+  letter-spacing: 1px;
+  line-height: 1.6;
+  min-width: 0;
+}
+.pc-operator {
+  background:
+    radial-gradient(ellipse at top left, #193b54, transparent 70%), #0e1f32;
+}
+.pc-operator .btn.primary,
+.pc-operator .shop-logo span {
+  background: #163655;
+}
+.pc-login form > * {
+  min-width: 0;
+}
