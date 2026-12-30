@@ -388,13 +388,11 @@ export async function change(db: Db, u: Actor, raw: unknown) {
   if (b.rev !== row.rev)
     throw new Failure("Store changed. Reload before saving.", 409);
   if (!privileged && s.role !== "Owner") {
-    if (
-      !(
-        (action === "inventory" &&
-          (s.role === "Staff" || s.role === "Publisher")) ||
-        (["publish", "stock"].includes(action) && s.role === "Publisher")
-      )
-    )
+    if (!(
+      (action === "inventory" &&
+        (s.role === "Staff" || s.role === "Publisher")) ||
+      (["publish", "stock"].includes(action) && s.role === "Publisher")
+    ))
       deny();
     // Do not erase fields withheld from the staff workspace.
     Object.assign(s, JSON.parse(row.data), {
@@ -474,14 +472,19 @@ export async function change(db: Db, u: Actor, raw: unknown) {
         const reviewed = stockOnly
           ? { ...s, profile: s.published!.profile }
           : s;
-        if (
-          value !== true ||
-          s.status !== "Active" ||
-          duplicate(s.inventory) ||
-          ready(reviewed).length
-        )
+        if (value !== true)
+          throw new Failure("Confirm that you reviewed the website and stock.");
+        if (s.status !== "Active")
           throw new Failure(
-            "Confirm the review and complete the store, licence, pharmacist and stock checklist.",
+            "This website is paused. Activate it before publishing.",
+            409,
+          );
+        const pending = ready(reviewed);
+        if (pending.length)
+          throw new Failure(
+            "Before publishing, check " +
+              pending.map((c) => c.detail).join(" · ") +
+              ".",
           );
         checkDesign(reviewed);
         const next = publish(reviewed);

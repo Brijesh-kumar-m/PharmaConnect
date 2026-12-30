@@ -1241,3 +1241,92 @@ describe("Razorpay personal test checkout", () => {
     ).toBe(403);
   });
 });
+
+describe("Publication readiness for new pharmacies", () => {
+  it("identifies missing fields and keeps both the public route and QR closed before confirmation", async () => {
+    await action(
+      "create",
+      {
+        ...emptyProfile,
+        name: "Synthetic pharmacy",
+        owner: "Test owner",
+        city: "Test city",
+        licence: "SYNTHETIC",
+        licenceExpiry: "2099-01-01",
+        pharmacist: "Tester",
+        registration: "Synthetic",
+      },
+      other,
+    );
+    const current = async () => (await workspace(db, other)).stores[0];
+    let shop = await current();
+    await action("inventory", s.inventory.slice(0, 1), other, shop);
+    shop = await current();
+    const missing = ready(shop).map((c) => c.detail);
+    expect(missing).toEqual([
+      "Full address · Phone (10 digits, optional +91)",
+      "Pharmacist photo",
+    ]);
+    expect(ready(shop, true).map((c) => c.detail)).toContain(
+      "फार्मासिस्ट की फ़ोटो",
+    );
+    await expect(action("publish", true, other, shop)).rejects.toThrow(
+      /Full address.*Phone.*Pharmacist photo/,
+    );
+    const request = (path: string, user: Actor | null = null) =>
+      handle(new Request("https://example.test/api/" + path), db, user);
+    const stock = () => request("public/" + shop.slug + "/stock");
+    expect((await stock()).status).toBe(404);
+    expect((await request("qr", other)).status).toBe(409);
+    const png = new PNG({ width: 1, height: 1 });
+    await action(
+      "profile",
+      {
+        ...shop.profile,
+        phone: "+91 00000-00000",
+        address: "Sample road",
+        pharmacistPhoto:
+          "data:image/png;base64," + PNG.sync.write(png).toString("base64"),
+      },
+      other,
+      shop,
+    );
+    shop = await current();
+    expect(ready(shop)).toEqual([]);
+    await expect(action("publish", false, other, shop)).rejects.toThrow(
+      /Confirm/,
+    );
+    expect((await stock()).status).toBe(404);
+    await action("publish", true, other, shop);
+    expect((await stock()).status).toBe(200);
+    expect((await request("qr", other)).status).toBe(200);
+    await action("status", "Paused", other, await current());
+    expect((await stock()).status).toBe(404);
+    await expect(
+      action("publish", true, other, await current()),
+    ).rejects.toThrow(/paused/);
+    await action("status", "Active", other, await current());
+    expect((await stock()).status).toBe(200);
+  });
+  it("uses the store photo rule and specifies incomplete hospital fields", () => {
+    const shop = newStore({
+      ...s.profile,
+      phone: "00000000000",
+      type: "Hospital",
+      pharmacistPhoto: "",
+    });
+    shop.inventory = [{ ...s.inventory[0], brand: "", ptr: 0 }];
+    expect(ready(shop).map((c) => c.tab)).toEqual(["pharmacist", "inventory"]);
+    shop.rules.photo = false;
+    expect(ready(shop).map((c) => c.detail)).toEqual([
+      "Incomplete rows (1) · Brand, PTR",
+    ]);
+    shop.inventory[0].brand = "Test";
+    shop.inventory[0].ptr = 2;
+    expect(ready(shop)).toEqual([]);
+    shop.inventory.push({ ...shop.inventory[0], id: "copy" });
+    expect(ready(shop).map((c) => c.detail)).toContain(
+      "Resolve duplicate medicines or batches",
+    );
+  });
+});

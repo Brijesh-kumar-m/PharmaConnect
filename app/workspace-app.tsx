@@ -57,6 +57,7 @@ import {
   newStore,
   emptyProfile,
   emptyMedicine,
+  missingPriceFields,
   uid,
   requirements,
   publish,
@@ -82,6 +83,7 @@ import TestCheckout from "./test-checkout";
 import PlanComparison from "./plan-comparison";
 import { VisitorTools, ReviewReport, PriceReport } from "./pro-tools";
 import DesignPicker from "./design-picker";
+import { ProfilePicture } from "./profile-picture";
 import {
   activePlan,
   available,
@@ -277,9 +279,11 @@ function Stat({
 export default function WorkspaceApp({
   demoOnly = false,
   autoDemo = false,
+  publicOrigin,
 }: {
   demoOnly?: boolean;
   autoDemo?: boolean;
+  publicOrigin?: string;
 }) {
   const [ws, setWs] = useState<Workspace | null>(null),
     [mode, setMode] = useState<"cloud" | "local">("cloud"),
@@ -303,7 +307,10 @@ export default function WorkspaceApp({
     [draft, setDraft] = useState<Profile>(emptyProfile),
     [newProfile, setNewProfile] = useState<Profile>(emptyProfile),
     [previewMode, setPreviewMode] = useState("desktop"),
-    [confirmReview, setConfirmReview] = useState(false);
+    [confirmReview, setConfirmReview] = useState(false),
+    [fullReview, setFullReview] = useState(false),
+    [slugEdit, setSlugEdit] = useState<string | null>(null),
+    [processingImage, setProcessingImage] = useState(false);
 
   const [guest, setGuest] = useState(demoOnly && !autoDemo),
     [admin, setAdmin] = useState(false),
@@ -334,13 +341,22 @@ export default function WorkspaceApp({
       return;
     }
     if (demoOnly) return;
+    if (new URLSearchParams(location.search).get("section") === "website")
+      setTab("website");
     api("workspace")
       .then((d) => (d ? hydrate(d) : setGuest(true)))
       .catch(() => fail("Could not load the database. Reload to retry."));
   }, []);
   const s = ws?.stores.find((x) => x.id === ws.selected) || ws?.stores[0];
+  const changedAddress =
+    !!s &&
+    !s.published &&
+    slugEdit !== null &&
+    slugEdit.trim().toLowerCase() !== s.slug;
+  const pendingChanges = unsaved || changedAddress;
   useEffect(() => {
     if (s) {
+      setSlugEdit(null);
       setDraft({
         ...s.profile,
         design: displayDesign(
@@ -365,7 +381,7 @@ export default function WorkspaceApp({
     message = "Saved",
     target?: { id: string; rev: number },
   ) => {
-    if (busy || !ws) return false;
+    if (busy || processingImage || !ws) return false;
     setBusy(true);
     fail("");
     try {
@@ -457,15 +473,28 @@ export default function WorkspaceApp({
   const save = (next: Workspace, message: string) =>
     commit("language", next.language, message);
   const go = (t: Tab) => {
-    if (unsaved && t !== tab && !window.confirm("Discard unsaved changes?"))
+    if (processingImage || busy) return;
+    if (
+      pendingChanges &&
+      t !== tab &&
+      !window.confirm("Discard unsaved changes?")
+    )
       return;
+    if (t !== tab) {
+      fail("");
+      window.scrollTo(0, 0);
+    }
     setTab(t);
     setMobile(false);
     setQuery("");
   };
   const select = async (id: string) => {
-    if (unsaved && !window.confirm("Discard unsaved changes?")) return;
-    dirty(false);
+    if (
+      processingImage ||
+      busy ||
+      (pendingChanges && !window.confirm("Discard unsaved changes?"))
+    )
+      return;
     const x = ws!.stores.find((x) => x.id === id)!;
     if (await commit("select", id, "Store switched", { id, rev: x.revision })) {
       setTab("overview");
@@ -552,17 +581,32 @@ export default function WorkspaceApp({
     );
   const owner = s.role === "Owner",
     edit = owner || s.role === "Staff" || s.role === "Publisher",
-    canPublish = owner || s.role === "Publisher",
+    canPublish = owner || (s.role === "Publisher" && !!s.published),
     isLive = !!s.published && s.status === "Active";
   const plan = activePlan(s),
     pro = plan !== "Basic",
     hospitalPlan = plan === "Hospital" && s.profile.type === "Hospital";
-  const stockOnly = !!s.published && (tab !== "website" || !owner);
+  const stockOnly =
+    !!s.published && (!owner || (tab !== "website" && !fullReview));
   const reviewed = stockOnly ? { ...s, profile: s.published!.profile } : s;
   const notices = alerts(s);
-  const checks = requirements(s),
-    complete = checks.filter((c) => c.done).length,
-    progress = Math.round((complete / checks.length) * 100);
+  const lang = ws.language === "hi";
+  const checks = requirements(s, lang),
+    requiredChecks = checks.filter((c) => c.required),
+    missing = requiredChecks.filter((c) => !c.done),
+    formIssues =
+      unsaved &&
+      (tab === "profile" || tab === "licence" || tab === "pharmacist")
+        ? ready({ ...s, profile: draft }, lang)
+        : missing,
+    blockers = stockOnly ? ready(reviewed, lang) : missing,
+    complete = requiredChecks.length - missing.length,
+    progress = Math.round((complete / requiredChecks.length) * 100);
+  const profileChanged =
+    !!s.published &&
+    JSON.stringify(s.profile) !== JSON.stringify(s.published.profile);
+  const paused = s.status === "Paused";
+  const platformPause = s.notes === "Platform suspension";
   const stock = s.inventory.filter((m) => inStock(m)).length,
     low = s.inventory.filter((m) => inStock(m) && m.quantity <= 10).length;
   const days = s.published
@@ -575,7 +619,7 @@ export default function WorkspaceApp({
     .join("");
   const pageUrl =
     typeof window !== "undefined"
-      ? window.location.origin + "/store/" + s.slug
+      ? (publicOrigin || window.location.origin) + "/store/" + s.slug
       : "/store/" + s.slug;
   const previewUrl =
     mode === "local" ? window.location.origin + "/demo/" + s.slug : pageUrl;
@@ -655,25 +699,64 @@ export default function WorkspaceApp({
       fail("Publisher access required.");
       return;
     }
-    if (unsaved) {
-      fail("Save changes before publishing.");
+    if (processingImage || busy) return;
+    if (pendingChanges) {
+      const target = document.querySelector<HTMLElement>(
+        changedAddress
+          ? ".slug-form input"
+          : ".studio-panel .pc-draft-actions button",
+      );
+      target?.scrollIntoView({ block: "center" });
+      target?.focus({ preventScroll: true });
+      fail(
+        changedAddress
+          ? t(
+              "Save the website address before publishing.",
+              "प्रकाशित करने से पहले वेबसाइट का पता सेव करें।",
+            )
+          : t(
+              "Save changes before publishing.",
+              "प्रकाशित करने से पहले बदलाव सेव करें।",
+            ),
+      );
       return;
     }
+    fail("");
+    setNotice("");
+    setFullReview(false);
     setConfirmReview(false);
     setModal("publish");
   };
   const performPublish = async () => {
-    if (!confirmReview || ready(reviewed).length) return;
+    if (
+      !confirmReview ||
+      blockers.length ||
+      pendingChanges ||
+      paused ||
+      !canPublish
+    )
+      return;
     if (
       await commit(
         stockOnly ? "stock" : "publish",
         true,
         stockOnly ? "Stock published" : "Website and stock published",
       )
-    )
+    ) {
       setModal(null);
+      if (!stockOnly && mode === "cloud") {
+        setTab("website");
+        window.scrollTo(0, 0);
+      }
+    }
   };
   const addStore = () => {
+    if (
+      busy ||
+      processingImage ||
+      (pendingChanges && !confirm("Discard unsaved changes?"))
+    )
+      return;
     setNewProfile({ ...emptyProfile });
     setModal("new");
   };
@@ -692,8 +775,33 @@ export default function WorkspaceApp({
     }
   };
   const heading = nav.find((n) => n[0] === tab)?.[2] || "Overview";
-  const lang = ws.language === "hi";
   const t = (a: string, b: string) => (lang ? b : a);
+  const sectionName = (section: string) => {
+    const entry = nav.find((item) => item[0] === section);
+    return entry ? entry[lang ? 3 : 2] : section;
+  };
+  const fixList = (items: typeof missing) => (
+    <div className="pc-publish-checks">
+      {items.map((c) => (
+        <button
+          type="button"
+          key={c.label}
+          disabled={busy || processingImage}
+          onClick={() => {
+            setModal(null);
+            go(c.tab as Tab);
+          }}
+        >
+          <AlertTriangle size={17} />
+          <span>
+            <b>{sectionName(c.tab)}</b>
+            <small>{c.detail}</small>
+          </span>
+          <ArrowUpRight size={18} />
+        </button>
+      ))}
+    </div>
+  );
   const table = (items: Medicine[], compact = false) => (
     <div className="table-wrap">
       <table>
@@ -725,6 +833,15 @@ export default function WorkspaceApp({
                       {m.name} {m.strength}
                     </b>
                     <small>{m.brand || m.generic || m.form}</small>
+                    {!compact &&
+                      s.profile.type === "Hospital" &&
+                      s.rules.prices &&
+                      missingPriceFields(m).length > 0 && (
+                        <small className="pc-missing">
+                          {t("Missing", "बाकी")} ·{" "}
+                          {missingPriceFields(m).join(", ")}
+                        </small>
+                      )}
                   </div>
                 </div>
               </td>
@@ -808,7 +925,10 @@ export default function WorkspaceApp({
     fields: "profile" | "licence" | "pharmacist" | "website",
   ) => (
     <form onSubmit={saveProfile}>
-      <div className="form-grid">
+      <fieldset
+        className="form-grid pc-edit-fields"
+        disabled={busy || processingImage || !owner}
+      >
         {fields === "profile" && (
           <>
             <Field
@@ -887,28 +1007,12 @@ export default function WorkspaceApp({
               value={draft.registration}
               onChange={(v) => setP("registration", v)}
             />
-            <label className="field">
-              <span>Pharmacist photo (JPEG/PNG, max 120 KB)</span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  if (
-                    f.size > 120000 ||
-                    !["image/jpeg", "image/png"].includes(f.type)
-                  ) {
-                    fail("Select JPEG/PNG under 120 KB.");
-                    return;
-                  }
-                  const reader = new FileReader();
-                  reader.onload = () =>
-                    setP("pharmacistPhoto", String(reader.result));
-                  reader.readAsDataURL(f);
-                }}
-              />
-            </label>
+            <ProfilePicture
+              hi={lang}
+              processing={setProcessingImage}
+              disabled={busy || !owner}
+              change={(value) => setP("pharmacistPhoto", value)}
+            />
             {draft.pharmacistPhoto && (
               <div className="person">
                 <img
@@ -925,27 +1029,13 @@ export default function WorkspaceApp({
         )}
         {fields === "website" && (
           <>
-            <label className="field">
-              <span>Store logo (JPEG/PNG, max 120 KB)</span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (!f) return;
-                  if (
-                    f.size > 120000 ||
-                    !["image/jpeg", "image/png"].includes(f.type)
-                  ) {
-                    fail("Select JPEG/PNG under 120 KB.");
-                    return;
-                  }
-                  const reader = new FileReader();
-                  reader.onload = () => setP("logo", String(reader.result));
-                  reader.readAsDataURL(f);
-                }}
-              />
-            </label>
+            <ProfilePicture
+              logo
+              hi={lang}
+              processing={setProcessingImage}
+              disabled={busy || !owner}
+              change={(value) => setP("logo", value)}
+            />
             {draft.logo && (
               <div className="person">
                 <img
@@ -974,9 +1064,13 @@ export default function WorkspaceApp({
             </label>
           </>
         )}
-      </div>
+      </fieldset>
       <div className="form-footer">
-        <Button kind="primary" type="submit" disabled={busy || !owner}>
+        <Button
+          kind="primary"
+          type="submit"
+          disabled={busy || processingImage || !owner}
+        >
           <Check size={17} /> Save changes
         </Button>
       </div>
@@ -1006,7 +1100,7 @@ export default function WorkspaceApp({
           <select
             aria-label="Switch pharmacy"
             value={s.id}
-            disabled={busy}
+            disabled={busy || processingImage}
             onChange={(e) => select(e.target.value)}
           >
             {ws.stores.map((x) => (
@@ -1035,7 +1129,12 @@ export default function WorkspaceApp({
           {admin && (
             <button
               onClick={() => {
-                if (!unsaved || confirm("Leave without saving your draft?"))
+                if (
+                  !processingImage &&
+                  !busy &&
+                  (!pendingChanges ||
+                    confirm("Leave without saving your draft?"))
+                )
                   location.assign("/admin");
               }}
             >
@@ -1087,7 +1186,11 @@ export default function WorkspaceApp({
               {mode === "cloud"
                 ? busy
                   ? "Saving…"
-                  : "Cloud saved"
+                  : processingImage
+                    ? t("Preparing image…", "फ़ोटो तैयार हो रही है…")
+                    : pendingChanges
+                      ? t("Unsaved edits", "सेव बाकी")
+                      : "Cloud saved"
                 : "Local demo"}
             </span>
             <button
@@ -1193,13 +1296,10 @@ export default function WorkspaceApp({
                   <Button
                     kind="white"
                     onClick={beginPublish}
-                    disabled={!canPublish || s.status !== "Active"}
+                    disabled={busy || !canPublish || paused}
                   >
                     <RefreshCw size={16} />{" "}
-                    {t(
-                      "Review & publish stock",
-                      "स्टॉक जाँचें और प्रकाशित करें",
-                    )}
+                    {t("Review & publish stock", "स्टॉक जाँचें और प्रकाशित करें")}
                   </Button>
                 </div>
                 <div className="hero-orbit">
@@ -1210,7 +1310,11 @@ export default function WorkspaceApp({
                     </span>
                     <div>
                       <b>
-                        {s.published ? "Website published" : "Website draft"}
+                        {paused
+                          ? "Website paused"
+                          : isLive
+                            ? "Website published"
+                            : "Website draft"}
                       </b>
                       <small>
                         {s.published
@@ -1249,9 +1353,7 @@ export default function WorkspaceApp({
                 />
                 <Stat
                   title={t("Website status", "वेबसाइट की स्थिति")}
-                  value={
-                    s.published && s.status === "Active" ? "Published" : "Draft"
-                  }
+                  value={paused ? "Paused" : isLive ? "Published" : "Draft"}
                   note={
                     s.published
                       ? "Updated " + formatDate(s.published.date)
@@ -1324,21 +1426,28 @@ export default function WorkspaceApp({
                   <div className="progress-title">
                     <strong>{progress}%</strong>
                     <span>
-                      {complete} of {checks.length} completed
+                      {complete} of {requiredChecks.length} required checks
                     </span>
                   </div>
                   <div className="progress">
                     <i style={{ width: progress + "%" }} />
                   </div>
                   <div className="checklist">
-                    {checks.slice(0, 4).map((c) => (
+                    {requiredChecks.map((c) => (
                       <button key={c.label} onClick={() => go(c.tab as Tab)}>
                         {c.done ? (
                           <CheckCircle2 size={18} className="green-text" />
                         ) : (
                           <span className="unchecked" />
                         )}
-                        <span>{c.label}</span>
+                        <span>
+                          {c.label}
+                          {c.detail && (
+                            <small className="pc-missing block">
+                              {c.detail}
+                            </small>
+                          )}
+                        </span>
                         {!c.done && (
                           <ChevronDown size={15} className="rotate" />
                         )}
@@ -1454,10 +1563,9 @@ export default function WorkspaceApp({
                   <Button
                     kind="primary"
                     onClick={beginPublish}
-                    disabled={!canPublish || s.status !== "Active"}
+                    disabled={busy || !canPublish || paused}
                   >
-                    <Globe size={16} />{" "}
-                    {t("Publish stock", "स्टॉक प्रकाशित करें")}
+                    <Globe size={16} /> {t("Publish stock", "स्टॉक प्रकाशित करें")}
                   </Button>
                 }
               >
@@ -1507,13 +1615,132 @@ export default function WorkspaceApp({
                   )}
                   <Button
                     kind="primary"
-                    disabled={!owner || s.status !== "Active"}
+                    disabled={busy || processingImage || !owner || paused}
                     onClick={beginPublish}
                   >
-                    <Globe size={17} /> Publish website
+                    <Globe size={17} />{" "}
+                    {t("Publish website", "वेबसाइट प्रकाशित करें")}
                   </Button>
                 </div>
               </div>
+              <section
+                className={
+                  "pc-publish-panel" +
+                  (paused || missing.length || pendingChanges
+                    ? " needs-work"
+                    : "")
+                }
+                aria-label={t("Publication status", "प्रकाशन की स्थिति")}
+              >
+                <div className="pc-publish-title">
+                  {paused || missing.length || pendingChanges ? (
+                    <AlertTriangle size={20} />
+                  ) : (
+                    <CheckCircle2 size={20} />
+                  )}
+                  <div>
+                    <h2>
+                      {paused
+                        ? t("Website paused", "वेबसाइट रुकी हुई है")
+                        : isLive
+                          ? mode === "local"
+                            ? t(
+                                "Published in this browser",
+                                "इस ब्राउज़र में प्रकाशित",
+                              )
+                            : t("Your website is live", "आपकी वेबसाइट लाइव है")
+                          : missing.length
+                            ? t("Complete your draft", "ड्राफ़्ट पूरा करें")
+                            : t("Ready for review", "समीक्षा के लिए तैयार")}
+                    </h2>
+                    {paused ? (
+                      <p>
+                        {platformPause
+                          ? t(
+                              "The platform operator must lift the suspension.",
+                              "प्लेटफ़ॉर्म एडमिन ही रोक हटा सकता है।",
+                            )
+                          : t(
+                              "Use Stores & staff → Activate to make this pharmacy available.",
+                              "स्टोर और स्टाफ़ में जाकर Activate चुनें।",
+                            )}
+                      </p>
+                    ) : isLive && mode === "cloud" ? (
+                      <p>
+                        {t(
+                          "Anyone with this link can view the last published version.",
+                          "इस लिंक से कोई भी पिछला प्रकाशित संस्करण देख सकता है।",
+                        )}
+                      </p>
+                    ) : (
+                      <p>
+                        {mode === "local"
+                          ? t("Local preview only.", "सिर्फ़ लोकल प्रीव्यू।")
+                          : t(
+                              "The link will work after you review and publish.",
+                              "समीक्षा और प्रकाशन के बाद ही लिंक खुलेगा।",
+                            )}
+                      </p>
+                    )}
+                    {!owner && (
+                      <p>
+                        {t(
+                          "Only the owner can publish website details.",
+                          "वेबसाइट की जानकारी केवल मालिक प्रकाशित कर सकता है।",
+                        )}
+                      </p>
+                    )}
+                  </div>
+                  {paused && owner && !platformPause && (
+                    <Button onClick={() => go("admin")}>
+                      {sectionName("admin")}
+                    </Button>
+                  )}
+                </div>
+                {isLive && mode === "cloud" && (
+                  <div className="pc-live-url">
+                    <a href={pageUrl} target="_blank" rel="noreferrer">
+                      {pageUrl}
+                    </a>
+                    <Button onClick={() => copy(pageUrl)}>
+                      <Copy size={15} />
+                      {t("Copy link", "लिंक कॉपी करें")}
+                    </Button>
+                  </div>
+                )}
+                {!paused && profileChanged && (
+                  <p>
+                    {t(
+                      "Your saved profile differs from the published version. Publish the website to update it.",
+                      "सेव की हुई जानकारी बदल गई है। नई जानकारी दिखाने के लिए वेबसाइट प्रकाशित करें।",
+                    )}
+                  </p>
+                )}
+                {pendingChanges && (
+                  <p role="status">
+                    {changedAddress
+                      ? t(
+                          "Save the website address before publishing.",
+                          "पहले वेबसाइट का पता सेव करें।",
+                        )
+                      : t(
+                          "Save your draft before publishing.",
+                          "पहले ड्राफ़्ट सेव करें।",
+                        )}
+                  </p>
+                )}
+                {owner && missing.length > 0 && (
+                  <>
+                    <p>
+                      {t(
+                        "Select a section to fix the missing details.",
+                        "अधूरी जानकारी भरने के लिए सेक्शन चुनें।",
+                      )}
+                    </p>
+                    {fixList(missing)}
+                  </>
+                )}
+              </section>
               {draftPage && (
                 <section className="panel studio-panel">
                   <div className="pc-heading">
@@ -1536,7 +1763,7 @@ export default function WorkspaceApp({
                     hi={lang}
                     pro={pro}
                     selected={displayDesign(draft.type, draft.design, pro)}
-                    readOnly={!owner || busy}
+                    readOnly={!owner || busy || processingImage}
                     choose={(design) => setP("design", design)}
                     upgrade={() => go("billing")}
                   />
@@ -1545,7 +1772,7 @@ export default function WorkspaceApp({
                     hi={lang}
                     enabled={pro}
                     hospitalPlan={hospitalPlan}
-                    disabled={!owner || busy}
+                    disabled={!owner || busy || processingImage}
                     upgrade={() => go("billing")}
                     change={(patch) => {
                       dirty(true);
@@ -1558,6 +1785,7 @@ export default function WorkspaceApp({
                       <Button
                         disabled={
                           busy ||
+                          processingImage ||
                           !owner ||
                           !!draft.counters?.some((c) =>
                             Object.values(c).some((v) => !v.trim()),
@@ -1585,10 +1813,15 @@ export default function WorkspaceApp({
                   <Section title="Website details" subtitle="Unique store URL">
                     <div className="url-field">
                       <Globe size={18} />
-                      <input readOnly value={previewUrl} />
+                      <input
+                        aria-label={isLive ? "Website URL" : "Reserved address"}
+                        readOnly
+                        value={previewUrl}
+                      />
                       <button
                         className="icon-btn"
                         onClick={() => copy(previewUrl)}
+                        disabled={!isLive || busy}
                         title="Copy URL"
                       >
                         <Copy size={17} />
@@ -1597,7 +1830,7 @@ export default function WorkspaceApp({
                     {!s.published && owner && (
                       <form
                         className="slug-form"
-                        onSubmit={(e) => {
+                        onSubmit={async (e) => {
                           e.preventDefault();
                           const value = new FormData(e.currentTarget).get(
                             "slug",
@@ -1606,7 +1839,10 @@ export default function WorkspaceApp({
                             return fail(
                               "Choose 3–63 letters, digits or single hyphens. Avoid reserved names.",
                             );
-                          commit("slug", value, "Website address saved");
+                          if (
+                            await commit("slug", value, "Website address saved")
+                          )
+                            setSlugEdit(null);
                         }}
                       >
                         <label className="field">
@@ -1614,13 +1850,18 @@ export default function WorkspaceApp({
                           <input
                             key={s.slug}
                             name="slug"
-                            defaultValue={s.slug}
+                            value={slugEdit ?? s.slug}
+                            onChange={(e) => setSlugEdit(e.target.value)}
+                            disabled={busy || processingImage}
                             required
                             minLength={3}
                             maxLength={63}
                           />
                         </label>
-                        <Button type="submit" disabled={busy}>
+                        <Button
+                          type="submit"
+                          disabled={busy || processingImage}
+                        >
                           Save address
                         </Button>
                       </form>
@@ -1628,20 +1869,24 @@ export default function WorkspaceApp({
                     <p className="tiny">
                       {s.published
                         ? "The address is locked to preserve printed QR codes."
-                        : "Choose an address before first publication."}
+                        : "This address is reserved. Save any edits before publishing. Your first publication locks the address."}
                     </p>
                     <div className="notice-line">
-                      {s.published ? (
+                      {paused ? (
+                        <Tag tone="warn">Paused</Tag>
+                      ) : s.published ? (
                         <Tag>Published {formatDate(s.published.date)}</Tag>
                       ) : (
                         <Tag tone="muted">Not published</Tag>
                       )}
                       <span className="tiny">
-                        {mode === "local"
-                          ? "Local preview only."
-                          : privatePilot
-                            ? "Private pilot. Access is restricted."
-                            : "Published pages can be viewed without signing in."}
+                        {!isLive
+                          ? "Link unavailable until published and active."
+                          : mode === "local"
+                            ? "Local preview only."
+                            : privatePilot
+                              ? "Private pilot. Access is restricted."
+                              : "Published pages can be viewed without signing in."}
                       </span>
                     </div>
                   </Section>
@@ -1728,7 +1973,31 @@ export default function WorkspaceApp({
                 }
                 subtitle="Review information before it is published."
               >
+                {formIssues
+                  .filter((c) => c.tab === tab)
+                  .map((c) => (
+                    <div key={c.label} className="pc-fields-needed">
+                      {t("Required for publication", "प्रकाशन के लिए ज़रूरी")} ·{" "}
+                      {c.detail}
+                    </div>
+                  ))}
+                {tab === "pharmacist" && (
+                  <p className="tiny">
+                    {t(
+                      "The pharmacist name, registration and photo appear on the public page after publication. Use an authorized image.",
+                      "प्रकाशन पर नाम, रजिस्ट्रेशन और फ़ोटो सभी को दिखेंगे। अनुमति वाली फ़ोटो ही जोड़ें।",
+                    )}
+                  </p>
+                )}
                 {profileForm(tab)}
+                {owner && !pendingChanges && !processingImage && (
+                  <div className="pc-publish-next">
+                    <Button onClick={() => go("website")}>
+                      {t("Review website", "वेबसाइट जाँचें")}
+                      <ArrowUpRight size={15} />
+                    </Button>
+                  </div>
+                )}
               </Section>
               {tab === "licence" && owner && (
                 <Section
@@ -1798,7 +2067,7 @@ export default function WorkspaceApp({
                 <Button
                   kind="primary"
                   onClick={beginPublish}
-                  disabled={!canPublish || s.status !== "Active"}
+                  disabled={busy || !canPublish || paused}
                 >
                   <RefreshCw size={17} /> Review & publish
                 </Button>
@@ -1817,7 +2086,12 @@ export default function WorkspaceApp({
               <div className="dashboard-grid">
                 <Section
                   title="Setup progress"
-                  subtitle={complete + " of " + checks.length + " completed"}
+                  subtitle={
+                    complete +
+                    " of " +
+                    requiredChecks.length +
+                    " required checks"
+                  }
                 >
                   <div className="progress-title">
                     <strong>{progress}%</strong>
@@ -1834,9 +2108,20 @@ export default function WorkspaceApp({
                         ) : (
                           <span className="unchecked" />
                         )}
-                        <span>{c.label}</span>
+                        <span>
+                          {c.label}
+                          {c.detail && (
+                            <small className="pc-missing block">
+                              {c.detail}
+                            </small>
+                          )}
+                        </span>
                         <Tag tone={c.done ? "good" : "warn"}>
-                          {c.done ? "Done" : "Review"}
+                          {c.done
+                            ? "Done"
+                            : c.required
+                              ? "Review"
+                              : "After publish"}
                         </Tag>
                       </button>
                     ))}
@@ -1856,7 +2141,7 @@ export default function WorkspaceApp({
                   <Button
                     onClick={beginPublish}
                     kind="primary"
-                    disabled={!canPublish || s.status !== "Active"}
+                    disabled={busy || !canPublish || paused}
                   >
                     <CheckCircle2 size={17} /> Confirm stock review
                   </Button>
@@ -1954,6 +2239,7 @@ export default function WorkspaceApp({
                     <button
                       className="icon-btn"
                       title="Copy"
+                      disabled={!isLive || busy}
                       onClick={() => copy(qrUrl)}
                     >
                       <Copy size={17} />
@@ -2420,9 +2706,14 @@ export default function WorkspaceApp({
           </footer>
         </main>
       </div>
-      {error && (
+      {error && modal !== "publish" && (
         <div role="alert" className="toast fault">
           {error}
+          {error === "Sign in required" && (
+            <a href="/login">
+              <u>Sign in</u>
+            </a>
+          )}
           <button className="icon-btn" onClick={() => fail("")}>
             <X />
           </button>
@@ -2601,47 +2892,170 @@ export default function WorkspaceApp({
         </Modal>
       )}
       {modal === "publish" && (
-        <Modal title="Review & publish stock" close={() => setModal(null)}>
+        <Modal
+          title={
+            stockOnly
+              ? t("Review & publish stock", "स्टॉक जाँचें और प्रकाशित करें")
+              : t("Review & publish website", "वेबसाइट जाँचें और प्रकाशित करें")
+          }
+          close={() => {
+            if (!busy) {
+              setModal(null);
+              fail("");
+            }
+          }}
+        >
           <p>
             {stockOnly
-              ? "Only stock will change. The approved website profile stays as published."
-              : "This publishes your current draft profile and inventory together."}{" "}
-            {mode === "local" ? "This is a local demo." : ""}
+              ? t(
+                  "Only stock will change. Website details and design will stay as published.",
+                  "सिर्फ़ स्टॉक बदलेगा। वेबसाइट की प्रकाशित जानकारी और डिज़ाइन पहले जैसे रहेंगे।",
+                )
+              : t(
+                  "Publishing shares your saved website and medicine availability, including contact details, licence number and pharmacist information.",
+                  "प्रकाशन से संपर्क, लाइसेंस नंबर, फार्मासिस्ट की जानकारी और दवाओं की उपलब्धता दिखाई देगी।",
+                )}
           </p>
+          {mode === "local" ? (
+            <p>This is a local demo.</p>
+          ) : (
+            <p className="pc-publish-url">
+              {previewUrl}
+              {!s.published && (
+                <strong>
+                  {t(
+                    "This permanent address will be public after confirmation.",
+                    "पुष्टि के बाद यह स्थायी पता सार्वजनिक हो जाएगा।",
+                  )}
+                </strong>
+              )}
+            </p>
+          )}
+          {stockOnly && owner && (
+            <div className="pc-scope-choice">
+              {profileChanged && (
+                <p>
+                  {t("You have saved website changes.", "वेबसाइट में बदलाव सेव हैं।")}
+                </p>
+              )}
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setFullReview(true);
+                  setConfirmReview(false);
+                  fail("");
+                }}
+              >
+                {t(
+                  "Review website and stock instead",
+                  "वेबसाइट और स्टॉक दोनों जाँचें",
+                )}
+              </Button>
+            </div>
+          )}
           <div className="review-summary">
             <b>{reviewed.profile.name}</b>
             <p>
-              {s.inventory.length} medicines · {stock} in stock ·{" "}
-              {s.inventory.length - stock} out of stock
+              {s.inventory.length}{" "}
+              {s.inventory.length === 1
+                ? t("medicine", "दवा")
+                : t("medicines", "दवाएँ")}{" "}
+              · {stock} {t("in stock", "उपलब्ध")} · {s.inventory.length - stock}{" "}
+              {t("out of stock", "अनुपलब्ध")}
             </p>
-            {ready(reviewed).map((c) => (
-              <p key={c.label}>
-                <AlertTriangle size={15} /> {c.label}
-              </p>
-            ))}
+            {!stockOnly && !blockers.length && (
+              <details className="pc-final-profile">
+                <summary>
+                  {t(
+                    "Review public contact and registration details",
+                    "सार्वजनिक संपर्क और पंजीकरण की जानकारी जाँचें",
+                  )}
+                </summary>
+                <p>
+                  {reviewed.profile.address} · {reviewed.profile.city}
+                </p>
+                <p>
+                  {reviewed.profile.phone} · {reviewed.profile.hours}
+                </p>
+                <p>
+                  {t("Drug licence", "ड्रग लाइसेंस")} · {reviewed.profile.licence}
+                </p>
+                <p>
+                  {reviewed.profile.pharmacist} ·{" "}
+                  {reviewed.profile.registration}
+                </p>
+                {reviewed.profile.pharmacistPhoto && (
+                  <img
+                    className="avatar big"
+                    src={reviewed.profile.pharmacistPhoto}
+                    alt={t("Public pharmacist photo", "सार्वजनिक फ़ोटो")}
+                  />
+                )}
+              </details>
+            )}
+            {blockers.length > 0 && (
+              <>
+                <p>
+                  {t(
+                    "Complete these items to enable publishing.",
+                    "प्रकाशित करने के लिए ये जानकारी पूरी करें।",
+                  )}
+                </p>
+                {fixList(blockers)}
+              </>
+            )}
           </div>
+          {error && (
+            <p role="alert" className="pc-fields-needed">
+              {error}
+              {error === "Sign in required" && (
+                <a href="/login">
+                  <u> Sign in again</u>
+                </a>
+              )}
+              {error.includes("Reload") && (
+                <Button onClick={() => window.location.reload()}>
+                  Reload latest
+                </Button>
+              )}
+            </p>
+          )}
           <label className="check confirm">
             <input
               type="checkbox"
               checked={confirmReview}
+              disabled={busy || blockers.length > 0}
               onChange={(e) => setConfirmReview(e.target.checked)}
             />{" "}
-            I have reviewed the actual stock and pharmacy information. I
-            understand this does not certify legal compliance.
+            {t(
+              "I have reviewed the actual stock and pharmacy information. I understand this does not certify legal compliance.",
+              "मैंने स्टॉक और फ़ार्मेसी की जानकारी जाँच ली है। यह कानूनी अनुपालन का प्रमाण नहीं है।",
+            )}
           </label>
           <div className="form-footer">
-            <Button onClick={() => setModal(null)}>Cancel</Button>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                setModal(null);
+                fail("");
+              }}
+            >
+              {t("Cancel", "रद्द करें")}
+            </Button>
             <Button
               kind="primary"
               disabled={
                 !confirmReview ||
                 busy ||
                 s.status === "Paused" ||
-                ready(reviewed).length > 0
+                blockers.length > 0
               }
               onClick={performPublish}
             >
-              <Globe size={17} /> Publish snapshot
+              <Globe size={17} />{" "}
+              {busy
+                ? t("Publishing…", "प्रकाशित हो रहा है…")
+                : t("Publish snapshot", "प्रकाशित करें")}
             </Button>
           </div>
         </Modal>
@@ -2665,7 +3079,12 @@ export default function WorkspaceApp({
               .map((c) => (
                 <div key={c.label}>
                   <AlertTriangle size={18} />
-                  <span>{c.label}</span>
+                  <span>
+                    {c.label}
+                    {c.detail && (
+                      <small className="pc-missing block">{c.detail}</small>
+                    )}
+                  </span>
                 </div>
               ))}
             <div>

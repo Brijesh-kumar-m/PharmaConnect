@@ -175,7 +175,8 @@ export const slugify = (s: string) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
-    .slice(0, 52) || "pharmacy";
+    .slice(0, 52)
+    .replace(/-$/, "") || "pharmacy";
 export const emptyMedicine: Medicine = {
   id: "",
   name: "",
@@ -229,79 +230,137 @@ export const expired = (m: Medicine) =>
   !!m.expiry && m.expiry < ist().slice(0, 7);
 export const inStock = (m: Medicine) => m.quantity > 0 && !expired(m);
 export const validPhone = (s: string) =>
-  /^(?:\+?91)?[0-9]{10}$/.test(s.replace(/[\s()-]/g, ""));
+  /^(?:\+?91|0)?[0-9]{10}$/.test(s.replace(/[\s()-]/g, ""));
 export const template = (id: string) =>
   id === "demo-sharma" || id === "demo-o2";
 export function reviewDays(published: string, period: number, at = Date.now()) {
   const due = ist(Date.parse(published) + period * 86400000);
   return Math.round((Date.parse(due) - Date.parse(ist(at))) / 86400000);
 }
-export const ready = (s: Store) =>
-  requirements(s).filter((c) => c.required && !c.done);
-export const requirements = (s: Store) => [
-  {
-    label: "Business, owner, city, hours and phone",
-    done: !!(
-      s.profile.name &&
-      s.profile.address &&
-      s.profile.owner &&
-      s.profile.city &&
-      s.profile.hours &&
-      (template(s.id) || validPhone(s.profile.phone))
-    ),
-    required: true,
-    tab: "profile",
-  },
-  {
-    label: "Valid licence and expiry",
-    done: !!(
-      s.profile.licence &&
-      validDate(s.profile.licenceExpiry) &&
-      s.profile.licenceExpiry >= ist()
-    ),
-    required: true,
-    tab: "licence",
-  },
-  {
-    label: "Pharmacist, registration and required photo",
-    done: !!(
-      s.profile.pharmacist &&
-      s.profile.registration &&
-      (!s.rules.photo || s.profile.pharmacistPhoto || template(s.id))
-    ),
-    required: true,
-    tab: "pharmacist",
-  },
-  {
-    label: "Stock list prepared",
-    done: s.inventory.length > 0,
-    required: true,
-    tab: "inventory",
-  },
-  {
-    label: "Website published",
-    done: !!s.published && s.status === "Active",
-    tab: "website",
-  },
-  {
-    label: "Stock reviewed in time",
-    done: !!s.published && reviewDays(s.published.date, s.rules.days) > 0,
-    tab: "compliance",
-  },
-  { label: "QR code downloaded", done: s.qr, tab: "qr" },
-  ...(s.profile.type === "Hospital" && s.rules.prices
-    ? [
-        {
-          label: "Hospital price fields entered",
-          done:
-            s.inventory.length > 0 &&
-            s.inventory.every((m) => !missingPriceFields(m).length),
-          required: true,
-          tab: "inventory",
-        },
-      ]
-    : []),
-];
+export const ready = (s: Store, hi = false) =>
+  requirements(s, hi).filter((c) => c.required && !c.done);
+export function requirements(s: Store, hi = false) {
+  const t = (en: string, hindi: string) => (hi ? hindi : en);
+  const p = s.profile;
+  const fields = (values: (string | false)[]) =>
+    values.filter(Boolean).join(" · ");
+  const profile = fields([
+    !p.name.trim() && t("Pharmacy name", "फ़ार्मेसी का नाम"),
+    !p.owner.trim() && t("Licence holder / owner", "लाइसेंस धारक / मालिक"),
+    !p.address.trim() && t("Full address", "पूरा पता"),
+    !p.city.trim() && t("City / district", "शहर / ज़िला"),
+    !p.hours.trim() && t("Opening hours", "खुलने का समय"),
+    !template(s.id) &&
+      !validPhone(p.phone) &&
+      t("Phone (10 digits, optional +91)", "फ़ोन (10 अंक, +91 वैकल्पिक)"),
+  ]);
+  const licence = fields([
+    !p.licence.trim() && t("Drug licence number", "ड्रग लाइसेंस नंबर"),
+    !validDate(p.licenceExpiry)
+      ? t("Valid expiry date", "सही समाप्ति तिथि")
+      : p.licenceExpiry < ist() &&
+        t(
+          "Licence expired. Update the expiry date",
+          "लाइसेंस की अवधि समाप्त हुई। नई तारीख भरें",
+        ),
+  ]);
+  const pharmacist = fields([
+    !p.pharmacist.trim() && t("Full name", "पूरा नाम"),
+    !p.registration.trim() && t("Registration number", "पंजीकरण नंबर"),
+    s.rules.photo &&
+      !p.pharmacistPhoto &&
+      !template(s.id) &&
+      t("Pharmacist photo", "फार्मासिस्ट की फ़ोटो"),
+  ]);
+  const hospital = p.type === "Hospital" && s.rules.prices;
+  const stock = !s.inventory.length
+    ? hospital
+      ? t(
+          "Add a medicine with brand, generic name, manufacturer, PTR and PTC",
+          "ब्रांड, जेनेरिक नाम, निर्माता, PTR और PTC के साथ दवा जोड़ें",
+        )
+      : t("Add at least one medicine", "कम से कम एक दवा जोड़ें")
+    : duplicate(s.inventory)
+      ? t(
+          "Resolve duplicate medicines or batches",
+          "दोहराई गई दवा या बैच ठीक करें",
+        )
+      : "";
+  const incomplete = hospital
+    ? s.inventory.filter((m) => missingPriceFields(m).length)
+    : [];
+  const prices = incomplete.length
+    ? t("Incomplete rows", "अधूरी पंक्तियाँ") +
+      " (" +
+      incomplete.length +
+      ") · " +
+      [...new Set(incomplete.flatMap(missingPriceFields))].join(", ")
+    : "";
+  return [
+    {
+      label: "Business, owner, address, city, hours and phone",
+      done: !profile,
+      detail: profile,
+      required: true,
+      tab: "profile",
+    },
+    {
+      label: "Valid licence and expiry",
+      done: !licence,
+      detail: licence,
+      required: true,
+      tab: "licence",
+    },
+    {
+      label: s.rules.photo
+        ? "Pharmacist, registration and required photo"
+        : "Pharmacist and registration",
+      done: !pharmacist,
+      detail: pharmacist,
+      required: true,
+      tab: "pharmacist",
+    },
+    {
+      label: "Stock list prepared",
+      done: !stock,
+      detail: stock,
+      required: true,
+      tab: "inventory",
+    },
+    ...(hospital && s.inventory.length
+      ? [
+          {
+            label: "Hospital price fields entered",
+            done: !prices,
+            detail: prices,
+            required: true,
+            tab: "inventory",
+          },
+        ]
+      : []),
+    {
+      label: "Website published",
+      done: !!s.published && s.status === "Active",
+      tab: "website",
+      required: false,
+      detail: "",
+    },
+    {
+      label: "Stock reviewed in time",
+      done: !!s.published && reviewDays(s.published.date, s.rules.days) > 0,
+      tab: "compliance",
+      required: false,
+      detail: "",
+    },
+    {
+      label: "QR code downloaded",
+      done: s.qr,
+      tab: "qr",
+      required: false,
+      detail: "",
+    },
+  ];
+}
 export const formatDate = (value: string) =>
   value
     ? new Date(value).toLocaleDateString("en-IN", {

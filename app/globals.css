@@ -1870,3 +1870,59 @@ details summary {
     display: none;
   }
 }
+
+/* Publication status and links */
+.pc-publish-panel {
+  border:1px solid #bcded4;
+  background:#f3fcf8;
+  border-radius:16px;
+  margin-bottom:20px;
+  padding:20px;
+  display:grid;
+  gap:12px;
+  grid-template-columns:minmax(0,1fr);
+}
+.pc-publish-panel.needs-work { background:#fffcf5; border-color:#ead8b2; }
+.pc-publish-title,.pc-live-url,.pc-publish-next {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.pc-publish-title div { flex:1; min-width:min(185px,100%); }
+.pc-publish-title svg {color:var(--green);flex-shrink:0}
+.needs-work .pc-publish-title svg,.pc-publish-checks svg:first-child {color:#a75c0b}
+.pc-publish-panel p,.pc-publish-checks small {color:#4c625f;font-size:14px;}
+.pc-publish-title h2 { margin-bottom:4px; }
+.pc-publish-checks {display:grid;gap:8px;grid-template-columns:minmax(0,1fr);width:100%}
+.pc-publish-checks button {display:flex;align-items:center;gap:12px;background:white;border:1px solid #dedfda;border-radius:11px;padding:12px 14px;text-align:left;color:var(--ink);min-width:0;}
+.pc-publish-checks button:hover {border-color:var(--green);}
+.pc-publish-checks svg {flex-shrink:0;color:var(--green)}
+.pc-publish-checks span {flex:1;min-width:0;overflow-wrap:anywhere}
+.pc-publish-checks small,.pc-publish-url strong,.pc-picture small{display:block;margin-top:4px}
+.pc-live-url { border-top:1px solid #d5e1dc;padding-top:12px; }
+.pc-live-url a,.pc-publish-url {overflow-wrap:anywhere;min-width:0;flex:1;color:#075f56;font-size:14px;}
+.pc-live-url a{text-decoration:underline;text-underline-offset:3px;}
+.pc-live-url .btn {flex-shrink:0}
+.pc-publish-url strong {color:var(--ink)}
+.pc-scope-choice {margin-bottom:14px;}
+.pc-scope-choice .btn {white-space:normal;margin-top:6px}
+.pc-edit-fields {border:0;margin:0;min-width:0;padding:0;}
+.pc-picture,.pc-picture input { min-width:0; max-width:100%;}
+.pc-publish-next {margin-top:14px;justify-content:flex-end}
+.pc-fields-needed,.modal .pc-fields-needed {font-size:14px;margin:12px 0 16px;border-radius:9px;padding:12px 14px;background:#fff6de;color:#814308;overflow-wrap:anywhere}
+.pc-fields-needed .btn {margin-left:8px}
+.pc-missing,.medicine-cell small.pc-missing {color:#884506;font-size:13px;font-weight:500}
+.modal-backdrop {grid-template-columns:minmax(0,1fr)}
+.modal {min-width:0;overflow-wrap:anywhere;overscroll-behavior:contain;}
+.review-summary .pc-publish-checks button {background:#fffaf1;}
+.modal .form-footer {flex-wrap:wrap}
+@media(max-width:550px){
+  .pc-publish-panel {padding:14px;gap:10px}
+  .pc-publish-checks button {padding:10px;gap:8px}
+  .pc-publish-checks small {font-size:13px}
+  .pc-live-url a {flex-basis:100%}
+  .modal .review-summary {padding:12px}
+}
+.pc-final-profile summary {color:var(--green);font-size:14px;font-weight:650;cursor:pointer;margin:10px 0}
+.pc-final-profile p {display:block}

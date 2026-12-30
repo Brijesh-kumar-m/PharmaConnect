@@ -13,7 +13,14 @@ export default async function Home() {
   return slug ? (
     <StorePage params={Promise.resolve({ slug })} />
   ) : configured || demoEnabled ? (
-    <WorkspaceApp demoOnly={demoEnabled} />
+    <WorkspaceApp
+      demoOnly={demoEnabled}
+      publicOrigin={
+        !demoEnabled && process.env.APP_ORIGIN
+          ? new URL(process.env.APP_ORIGIN).origin
+          : undefined
+      }
+    />
   ) : (
     <main className="empty-screen">
       <h1>PharmaConnect</h1>

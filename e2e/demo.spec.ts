@@ -314,3 +314,67 @@ test("three plan cards open the matching templates and hospital desk search", as
   await expect(p.getByRole("table")).toContainText("₹799");
   await expect(p.getByText("अधिकतम 12 फ़ार्मेसी काउंटर")).toBeVisible();
 });
+
+test("first publication shows exact blockers and prevents sharing or locking an unsaved URL", async ({
+  page: p,
+}) => {
+  await start(p);
+  if (await btn(p, "Open menu").isVisible()) await btn(p, "Open menu").click();
+  await btn(p, "Add pharmacy").click();
+  await p.getByLabel("Store name").fill("New retail store");
+  await btn(p, "Create pharmacy").click();
+  await expect(p.getByText(/Store created/)).toBeVisible();
+  await section(p, "My website");
+  await expect(p.getByTitle("Copy URL")).toBeDisabled();
+  await expect(p.locator(".pc-publish-checks")).toContainText("Full address");
+  await expect(p.locator(".pc-publish-checks")).toContainText(
+    "Pharmacist photo",
+  );
+  await p.getByLabel("Store URL name").fill("new-address");
+  await btn(p, "Publish website").click();
+  await expect(p.locator(".toast.fault")).toContainText(
+    "Save the website address",
+  );
+  await expect(p.getByRole("dialog")).toHaveCount(0);
+  await btn(p, "Save address").click();
+  await expect(p.getByLabel("Reserved address")).toHaveValue(
+    /\/demo\/new-address$/,
+  );
+  await btn(p, "Publish website").click();
+  await expect(btn(p, "Publish snapshot")).toBeDisabled();
+  await p
+    .getByRole("dialog")
+    .getByRole("button", { name: /Pharmacist photo/ })
+    .click();
+  await expect(p.getByLabel("Full name")).toBeVisible();
+  await fits(p);
+  const data = await p.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 650;
+    const ctx = canvas.getContext("2d")!;
+    const pixels = ctx.createImageData(650, 650);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      pixels.data[i] = ((i * 71) >>> 7) % 256;
+      pixels.data[i + 1] = ((i * 709) >>> 12) % 256;
+      pixels.data[i + 3] = 255;
+    }
+    ctx.putImageData(pixels, 0, 0);
+    return canvas.toDataURL("image/jpeg", 1).split(",")[1];
+  });
+  const buffer = Buffer.from(data, "base64");
+  expect(buffer.length).toBeGreaterThan(120000);
+  await p
+    .getByLabel("Pharmacist photo")
+    .setInputFiles({ name: "test.jpg", mimeType: "image/jpeg", buffer });
+  const preview = p.getByAltText("Pharmacist preview");
+  await expect(preview).toBeVisible();
+  expect((await preview.getAttribute("src"))!.length).toBeLessThanOrEqual(
+    160100,
+  );
+  await btn(p, "Save changes").click();
+  await btn(p, "Review website").click();
+  await expect(p.locator(".pc-publish-checks")).not.toContainText(
+    "Pharmacist photo",
+  );
+  await fits(p);
+});

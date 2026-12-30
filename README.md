@@ -20,6 +20,12 @@ PharmaConnect publishes reviewed retail and hospital pharmacy information. Custo
 
 All templates can be previewed. The server enforces category and subscription on creation, profile changes, publication and public reads. On expiry or a switch to Basic, premium pages use the default Basic layout for their category. The public projection omits the plan, owner, unapproved details, internal quantities, batches and documents.
 
+## Publishing and sharing
+
+Open [My website](https://pharmaconnect-bkm.vercel.app/?section=website) after sign-in. Select any incomplete section to correct its fields and save the changes. Check the business address, owner, city, hours, contact number, current licence, pharmacist registration and stock. If the store requires a pharmacist photo, use an authorized JPEG or PNG up to 10 MB. The browser resizes the image before saving. Hospital inventory rows show missing disclosure fields when that check is enabled. These are internal checks.
+
+Save your chosen address before the first publication. Use **Publish website**, check the public details and link, confirm the review, then select **Publish snapshot**. The first publication locks the address. The live page and QR can be shared with anyone. Draft and paused pages cannot be visited. **Publish stock** keeps the previously published profile unless the owner explicitly chooses to review the full website. Staff cannot publish a new profile.
+
 ## Developer and owner responsibilities
 
 - The authorized operator can open **Developer console** before registering a store. Search the directory by name or slug, review plan requests, check upcoming licence dates, respond to support tickets and suspend sites. The recent activity panel lists the latest 30 management events. A website paused by its owner stays under the owner's control.
