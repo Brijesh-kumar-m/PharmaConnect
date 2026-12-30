@@ -8,6 +8,21 @@ import {
 import { z } from "zod";
 const short = z.string().trim().max(250);
 const money = z.number().finite().nonnegative().max(10000000);
+// Store the month in a sortable form for stock and expiry comparisons.
+const expiryMonth = short
+  .transform((value) =>
+    value
+      .replace(/^(\d{1,2})\/(\d{4})$/, "$2-$1")
+      .replace(/^(\d{4})-([1-9])$/, "$1-0$2"),
+  )
+  .pipe(
+    z
+      .string()
+      .regex(
+        /^$|^\d{4}-(0[1-9]|1[0-2])$/,
+        "Enter a valid expiry month, e.g. 2030-06 or 06/2030.",
+      ),
+  );
 export const medicineSchema = z.object({
   id: short.min(1),
   name: short.min(1),
@@ -20,7 +35,7 @@ export const medicineSchema = z.object({
   mrp: money,
   ptr: money,
   ptc: money,
-  expiry: short.regex(/^$|^\d{4}-(0[1-9]|1[012])$/),
+  expiry: expiryMonth,
   batch: short.default(""),
   updatedAt: z.string().datetime().optional(),
 });

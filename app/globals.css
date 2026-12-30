@@ -917,6 +917,18 @@ select:focus {
   outline: 2px solid #7ac7ae;
   outline-offset: 0;
 }
+.field input[aria-invalid="true"] {
+  border-color: #b1332c;
+  outline-color: #b1332c;
+}
+.med-error {
+  color: #992b24;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.modal p.med-error {
+  margin-top: 14px;
+}
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

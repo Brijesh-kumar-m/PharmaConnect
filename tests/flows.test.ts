@@ -1330,3 +1330,57 @@ describe("Publication readiness for new pharmacies", () => {
     );
   });
 });
+
+it("normalizes a one-digit medicine month on save without changing published stock", async () => {
+  const snapshot = s.published;
+  const example = {
+    ...s.inventory[0],
+    name: "Test batch",
+    strength: "",
+    quantity: 50,
+    mrp: 130,
+    ptr: 56,
+    ptc: 55,
+    expiry: "2030-6",
+  };
+  await action("inventory", [example]);
+  const saved = await fresh();
+  expect(saved.inventory[0]).toMatchObject({ ...example, expiry: "2030-06" });
+  expect(saved.published).toEqual(snapshot);
+  for (const expiry of [
+    "2030-0",
+    "2030-00",
+    "2030-13",
+    "13/2030",
+    "2030-6-1",
+    "2030-060",
+    "2030-",
+    "not a month",
+  ]) {
+    await expect(action("inventory", [{ ...example, expiry }])).rejects.toThrow(
+      "valid expiry month",
+    );
+  }
+  expect((await fresh()).inventory[0].expiry).toBe("2030-06");
+});
+it("accepts optional and unambiguous month formats when importing medicines", () => {
+  const rows = [
+    ["name", "quantity", "expiry"],
+    ["Example", "2", ""],
+  ];
+  for (const [value, stored] of [
+    ["", ""],
+    [" 2030-6 ", "2030-06"],
+    ["6/2030", "2030-06"],
+    ["06/2030", "2030-06"],
+    ["2030-12", "2030-12"],
+    ["2030-10", "2030-10"],
+  ]) {
+    rows[1][2] = value;
+    expect(preview(rows, mapping(rows[0]), []).items[0].expiry).toBe(stored);
+  }
+  rows[1][2] = "2030-13";
+  expect(preview(rows, mapping(rows[0]), []).errors).toEqual([
+    "Row 2 — check expiry",
+  ]);
+});

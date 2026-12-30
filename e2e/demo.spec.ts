@@ -378,3 +378,88 @@ test("first publication shows exact blockers and prevents sharing or locking an 
   );
   await fits(p);
 });
+
+test("medicine expiry errors stay beside the field, corrections and edits persist", async ({
+  page: p,
+}) => {
+  await start(p);
+  await btn(p, "Add medicine").click();
+  const dialog = p.getByRole("dialog");
+  const name = dialog.getByLabel("Medicine name");
+  const expiry = dialog.getByLabel("Expiry (YYYY-MM)");
+  const qty = dialog.getByLabel("Quantity");
+  await name.fill("Expiry test item");
+  for (const [label, value] of [
+    ["Quantity", "050"],
+    ["MRP (₹)", "0130"],
+    ["PTR (₹)", "056"],
+    ["PTC (₹)", "055"],
+  ]) {
+    const input = dialog.getByLabel(label);
+    await expect(input).toHaveValue("");
+    await expect(input).not.toHaveAttribute("placeholder", "0");
+    await input.fill("0");
+    await input.press("Backspace");
+    await expect(input).toHaveValue("");
+    await input.pressSequentially(value);
+    await input.blur();
+    await expect(input).toHaveValue(String(Number(value)));
+  }
+  await dialog.getByLabel("Batch number").fill("T01");
+  await expiry.fill("2030-13");
+  await btn(p, "Save medicine").click();
+  await expect(expiry).toBeFocused();
+  await expect(expiry).toHaveAttribute("aria-invalid", "true");
+  await expect(dialog.getByRole("alert")).toContainText("Enter a valid month");
+  await expect(name).toHaveValue("Expiry test item");
+  await expect(p.locator(".toast.fault")).toHaveCount(0);
+  await fits(p);
+  await expiry.fill("2030-6");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await btn(p, "Save medicine").click();
+  await expect(p.getByText("Medicine saved to draft inventory")).toBeVisible();
+  await section(p, "Medicine inventory");
+  const edit = p
+    .getByRole("row")
+    .filter({ hasText: "Expiry test item" })
+    .getByTitle("Edit medicine");
+  await edit.click();
+  await expect(expiry).toHaveValue("2030-06");
+  await expect(qty).toHaveValue("50");
+  await expect(dialog.getByLabel("MRP (₹)")).toHaveValue("130");
+  await expect(dialog.getByLabel("PTR (₹)")).toHaveValue("56");
+  await expect(dialog.getByLabel("PTC (₹)")).toHaveValue("55");
+  await expect(dialog.getByLabel("Batch number")).toHaveValue("T01");
+  await qty.fill("1.5");
+  await btn(p, "Save medicine").click();
+  await expect(qty).toBeFocused();
+  await expect(dialog.getByRole("alert")).toContainText("whole number");
+  await qty.fill("0");
+  for (const label of ["MRP (₹)", "PTR (₹)", "PTC (₹)"]) {
+    const price = dialog.getByLabel(label);
+    await price.clear();
+    await expect(price).toHaveValue("");
+  }
+  await dialog.getByLabel("MRP (₹)").pressSequentially("100.50");
+  await dialog.getByLabel("PTR (₹)").pressSequentially("0.50");
+  await expiry.fill("07/2031");
+  await btn(p, "Save medicine").click();
+  await expect(dialog).toHaveCount(0);
+  await edit.click();
+  await expect(expiry).toHaveValue("2031-07");
+  await expect(dialog.getByLabel("MRP (₹)")).toHaveValue("100.5");
+  await expect(dialog.getByLabel("PTR (₹)")).toHaveValue("0.5");
+  await expect(dialog.getByLabel("PTC (₹)")).toHaveValue("");
+  await expect(qty).toHaveValue("0");
+  await btn(p, "Cancel").click();
+  await btn(p, "हिंदी").click();
+  await btn(p, "दवा जोड़ें").click();
+  await dialog.getByLabel("दवा का नाम").fill("परीक्षण");
+  await dialog.getByLabel("मात्रा").fill("11");
+  await dialog.getByLabel(/एक्सपायरी/).fill("2031-00");
+  await btn(p, "दवा सेव करें").click();
+  await expect(dialog.getByRole("alert")).toContainText("सही महीना");
+  await dialog.getByLabel(/एक्सपायरी/).fill("2031-1");
+  await btn(p, "दवा सेव करें").click();
+  await expect(p.getByText("दवा ड्राफ़्ट स्टॉक में सेव हो गई।")).toBeVisible();
+});

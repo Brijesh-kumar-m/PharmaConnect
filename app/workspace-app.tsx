@@ -65,6 +65,7 @@ import {
   currency,
   toCSV,
   medicineSchema,
+  csvColumns,
 } from "../lib/pharma";
 import { Landing } from "./landing";
 import { alerts, slugSchema, workspaceSchema, reviewDays } from "../lib/pharma";
@@ -105,6 +106,27 @@ type Tab =
   | "admin"
   | "settings"
   | "home";
+type MedicineField = (typeof csvColumns)[number];
+const medicineLabels: Record<MedicineField, [string, string]> = {
+  name: ["Medicine name", "दवा का नाम"],
+  brand: ["Brand name", "ब्रांड का नाम"],
+  generic: ["Generic name", "जेनेरिक नाम"],
+  manufacturer: ["Manufacturer", "निर्माता"],
+  strength: ["Strength", "स्ट्रेंथ"],
+  form: ["Dosage form", "दवा का रूप"],
+  quantity: ["Quantity", "मात्रा"],
+  mrp: ["MRP (₹)", "एमआरपी (₹)"],
+  ptr: ["PTR (₹)", "पीटीआर (₹)"],
+  ptc: ["PTC (₹)", "पीटीसी (₹)"],
+  expiry: ["Expiry (YYYY-MM)", "एक्सपायरी (वर्ष-महीना)"],
+  batch: ["Batch number", "बैच नंबर"],
+};
+const numericMedicineFields = new Set<MedicineField>([
+  "quantity",
+  "mrp",
+  "ptr",
+  "ptc",
+]);
 const nav = [
   ["overview", LayoutDashboard, "Overview", "अवलोकन"],
   ["inventory", Package, "Medicine inventory", "दवा स्टॉक"],
@@ -304,6 +326,9 @@ export default function WorkspaceApp({
     [query, setQuery] = useState(""),
     [filter, setFilter] = useState("all"),
     [med, setMed] = useState<Medicine>(emptyMedicine),
+    [medErrors, setMedErrors] = useState<
+      Partial<Record<MedicineField, string>>
+    >({}),
     [draft, setDraft] = useState<Profile>(emptyProfile),
     [newProfile, setNewProfile] = useState<Profile>(emptyProfile),
     [previewMode, setPreviewMode] = useState("desktop"),
@@ -662,13 +687,66 @@ export default function WorkspaceApp({
         ? { accent: val === "Hospital" ? ("blue" as const) : ("teal" as const) }
         : {}),
     }));
-  const saveMed = async (e: FormEvent) => {
+  const openMedicine = (item: Medicine = emptyMedicine) => {
+    setMed(item);
+    setMedErrors({});
+    fail("");
+    setNotice("");
+    setModal("medicine");
+  };
+  const closeMedicine = () => {
+    fail("");
+    setModal(null);
+  };
+  const saveMed = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const parsed = medicineSchema.safeParse({ ...med, id: med.id || uid() });
+    if (busy) return;
+    fail("");
+    const form = e.currentTarget;
+    const inputs = new FormData(form);
+    const entry: Record<string, unknown> = { ...med, id: med.id || uid() };
+    for (const key of csvColumns) {
+      const value = inputs.get(key);
+      entry[key] = numericMedicineFields.has(key)
+        ? key === "quantity" && !value
+          ? NaN
+          : Number(value)
+        : value;
+    }
+    const parsed = medicineSchema.safeParse(entry);
     if (!parsed.success) {
-      fail("Check the medicine name, quantities and prices.");
+      const errors: Partial<Record<MedicineField, string>> = {};
+      for (const issue of parsed.error.issues) {
+        const key = issue.path[0] as MedicineField;
+        if (key === "expiry")
+          errors[key] = t(
+            "Enter a valid month (1–12), e.g. 2030-06 or 06/2030.",
+            "सही महीना (1–12) डालें, जैसे 2030-06 या 06/2030।",
+          );
+        else if (key === "quantity")
+          errors[key] = t(
+            "Enter a whole number from 0 to 10,00,000.",
+            "0 से 10,00,000 तक की पूरी संख्या डालें।",
+          );
+        else if (numericMedicineFields.has(key))
+          errors[key] = t(
+            "Enter a price from ₹0 to ₹1,00,00,000.",
+            "₹0 से ₹1,00,00,000 तक की कीमत डालें।",
+          );
+        else if (key === "name" && issue.code === "too_small")
+          errors[key] = t("Enter the medicine name.", "दवा का नाम डालें।");
+        else
+          errors[key] = t(
+            "Use at most 250 characters.",
+            "अधिकतम 250 अक्षर डालें।",
+          );
+      }
+      setMedErrors(errors);
+      const first = form.elements.namedItem(Object.keys(errors)[0]);
+      if (first instanceof HTMLInputElement) first.focus();
       return;
     }
+    setMedErrors({});
     const exists = s.inventory.some((x) => x.id === parsed.data.id);
     if (
       await update(
@@ -680,7 +758,7 @@ export default function WorkspaceApp({
               )
             : [...s.inventory, parsed.data],
         },
-        "Medicine saved to draft inventory",
+        t("Medicine saved to draft inventory", "दवा ड्राफ़्ट स्टॉक में सेव हो गई।"),
       )
     )
       setModal(null);
@@ -869,10 +947,7 @@ export default function WorkspaceApp({
                     <button
                       className="icon-btn"
                       title="Edit medicine"
-                      onClick={() => {
-                        setMed({ ...m });
-                        setModal("medicine");
-                      }}
+                      onClick={() => openMedicine(m)}
                     >
                       <Pencil size={16} />
                     </button>
@@ -1248,10 +1323,7 @@ export default function WorkspaceApp({
                   <Button
                     kind="primary"
                     disabled={!edit}
-                    onClick={() => {
-                      setMed({ ...emptyMedicine });
-                      setModal("medicine");
-                    }}
+                    onClick={() => openMedicine()}
                   >
                     <Plus size={18} /> {t("Add medicine", "दवा जोड़ें")}
                   </Button>
@@ -1474,10 +1546,7 @@ export default function WorkspaceApp({
                   <Button
                     kind="primary"
                     disabled={!edit}
-                    onClick={() => {
-                      setMed({ ...emptyMedicine });
-                      setModal("medicine");
-                    }}
+                    onClick={() => openMedicine()}
                   >
                     <Plus size={17} /> {t("Add medicine", "दवा जोड़ें")}
                   </Button>
@@ -2675,7 +2744,7 @@ export default function WorkspaceApp({
           </footer>
         </main>
       </div>
-      {error && modal !== "publish" && (
+      {error && modal !== "publish" && modal !== "medicine" && (
         <div role="alert" className="toast fault">
           {error}
           {error === "Sign in required" && (
@@ -2699,67 +2768,87 @@ export default function WorkspaceApp({
       )}
       {modal === "medicine" && (
         <Modal
-          title={med.id ? "Edit medicine" : "Add medicine"}
-          close={() => setModal(null)}
+          title={
+            med.id
+              ? t("Edit medicine", "दवा में बदलाव करें")
+              : t("Add medicine", "दवा जोड़ें")
+          }
+          close={closeMedicine}
         >
           <form onSubmit={saveMed}>
             <div className="form-grid">
-              {(
-                [
-                  "name",
-                  "brand",
-                  "generic",
-                  "manufacturer",
-                  "strength",
-                  "form",
-                  "quantity",
-                  "mrp",
-                  "ptr",
-                  "ptc",
-                  "expiry",
-                  "batch",
-                ] as const
-              ).map((k) => (
-                <Field
-                  key={k}
-                  label={
-                    {
-                      name: "Medicine name",
-                      brand: "Brand name",
-                      generic: "Generic name",
-                      manufacturer: "Manufacturer",
-                      strength: "Strength",
-                      form: "Dosage form",
-                      quantity: "Quantity",
-                      mrp: "MRP (₹)",
-                      ptr: "PTR (₹)",
-                      ptc: "PTC (₹)",
-                      expiry: "Expiry (YYYY-MM)",
-                      batch: "Batch number",
-                    }[k]
-                  }
-                  value={med[k]}
-                  required={k === "name" || k === "quantity"}
-                  type={
-                    ["quantity", "mrp", "ptr", "ptc"].includes(k)
-                      ? "number"
-                      : "text"
-                  }
-                  onChange={(v) =>
-                    setMed((x) => ({
-                      ...x,
-                      [k]: ["quantity", "mrp", "ptr", "ptc"].includes(k)
-                        ? Number(v)
-                        : v,
-                    }))
-                  }
-                />
-              ))}
+              {csvColumns.map((k) => {
+                const numeric = numericMedicineFields.has(k);
+                const errorId = "med-" + k + "-error";
+                return (
+                  <div className="field" key={k}>
+                    <label htmlFor={"med-" + k}>
+                      {medicineLabels[k][lang ? 1 : 0]}
+                    </label>
+                    <input
+                      id={"med-" + k}
+                      name={k}
+                      defaultValue={
+                        numeric &&
+                        (!med.id || (k !== "quantity" && med[k] === 0))
+                          ? ""
+                          : med[k]
+                      }
+                      required={k === "name" || k === "quantity"}
+                      placeholder={
+                        k === "expiry" ? "2030-06 / 06/2030" : undefined
+                      }
+                      type={numeric ? "number" : "text"}
+                      step={numeric ? "any" : undefined}
+                      inputMode={
+                        k === "quantity"
+                          ? "numeric"
+                          : numeric
+                            ? "decimal"
+                            : undefined
+                      }
+                      onFocus={(e) => {
+                        if (numeric && e.currentTarget.value === "0")
+                          e.currentTarget.select();
+                      }}
+                      onBlur={(e) => {
+                        if (numeric) {
+                          const input = e.currentTarget;
+                          if (/^0\d/.test(input.value))
+                            input.value = input.value.replace(/^0+(?=\d)/, "");
+                        }
+                      }}
+                      aria-invalid={medErrors[k] ? true : undefined}
+                      aria-describedby={medErrors[k] ? errorId : undefined}
+                      onChange={() => {
+                        if (medErrors[k])
+                          setMedErrors((prev) => ({ ...prev, [k]: undefined }));
+                        if (error) fail("");
+                      }}
+                    />
+                    {medErrors[k] && (
+                      <small id={errorId} className="med-error" role="alert">
+                        {medErrors[k]}
+                      </small>
+                    )}
+                  </div>
+                );
+              })}
             </div>
+            {error && (
+              <p className="med-error" role="alert">
+                {error}{" "}
+                {error === "Sign in required" && (
+                  <a href="/login">
+                    <u>{t("Sign in again", "फिर से लॉग इन करें")}</u>
+                  </a>
+                )}
+              </p>
+            )}
             <div className="form-footer">
-              <Button onClick={() => setModal(null)}>Cancel</Button>
+              <Button onClick={closeMedicine}>{t("Cancel", "रद्द करें")}</Button>
               <Button kind="primary" type="submit" disabled={busy}>
-                Save medicine
+                {t("Save medicine", "दवा सेव करें")}
               </Button>
             </div>
           </form>

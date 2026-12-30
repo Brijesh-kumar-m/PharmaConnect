@@ -98,9 +98,7 @@ export function preview(rows: string[][], map: number[], existing: Medicine[]) {
           ? (k === "quantity" && !val) || (val && !/^\d+(\.\d+)?$/.test(val))
             ? NaN
             : Number(val)
-          : k === "expiry"
-            ? val.replace(/^(\d\d)\/(\d{4})$/, "$2-$1")
-            : val;
+          : val;
       });
       const r = medicineSchema.safeParse(fields);
       if (r.success) items.push(r.data);
