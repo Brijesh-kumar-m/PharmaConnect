@@ -8,6 +8,7 @@ import {
   medicineSchema,
   profileSchema,
 } from "./pharma";
+import { approvedWhatsApp, chatUrl } from "./whatsapp";
 import { qrSVG } from "./qr";
 import { appOrigin } from "./origin";
 export const routes = new Set([
@@ -84,10 +85,19 @@ export async function resource(
       alerts: alerts(s),
     };
   if (key === "GET qr") {
+    if (s.role !== "Owner") throw new Failure("Owner access required", 403);
     if (!s.published || s.status !== "Active")
       throw new Failure("Publish first", 409);
     const address = new URL("/store/" + s.slug, appOrigin(req)).href;
-    return { store, rev, url: address, svg: qrSVG(address) };
+    const phone = approvedWhatsApp(s.published.profile);
+    const chat = phone && chatUrl(phone);
+    return {
+      store,
+      rev,
+      url: address,
+      svg: qrSVG(address),
+      ...(chat ? { whatsapp: { url: chat, svg: qrSVG(chat) } } : {}),
+    };
   }
   if (method === "GET") throw new Failure("Unknown endpoint", 404);
   if (vals.rev !== rev || vals.store !== s.id)

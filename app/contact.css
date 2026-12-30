@@ -1,0 +1,227 @@
+.pc-qr-management {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.pc-qr-management .page-heading,
+.pc-qr-management .panel {
+  margin: 0;
+}
+.pc-qr-management :is(h1, h2, h3):lang(hi) {
+  letter-spacing: normal;
+  line-height: 1.5;
+}
+.pc-contact-form,
+.pc-qr-asset {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pc-contact-form {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px 24px;
+}
+.pc-contact-form h2,
+.pc-contact-form .pc-qr-tools,
+.pc-contact-form p {
+  grid-column: 1/-1;
+}
+.pc-contact-form h2,
+.pc-qr-enable label,
+.pc-qr-destination,
+.pc-qr-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pc-contact-form h2 svg {
+  color: #087a45;
+}
+.pc-contact-form input[type="tel"] {
+  min-height: 48px;
+  font-size: 16px;
+}
+.pc-qr-enable label {
+  min-height: 46px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.pc-qr-enable input {
+  width: 21px;
+  height: 21px;
+  accent-color: #057b47;
+  flex: none;
+}
+.pc-qr-tools {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pc-qr-management .btn,
+.pc-qr-management .icon-btn,
+.pc-qr-asset summary {
+  min-height: 44px;
+  justify-content: center;
+}
+.pc-qr-asset summary {
+  cursor: pointer;
+  color: #32545b;
+  line-height: 44px;
+}
+.pc-qr-management .btn {
+  white-space: normal;
+  text-align: center;
+}
+.pc-scan,
+.pc-qr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+  gap: 20px;
+}
+.shop .pc-scan {
+  padding: 0 0 46px;
+}
+.pc-qr-face {
+  --ink-qr: var(--pc-brand, var(--accent, #184891));
+  color: var(--ink-qr);
+  background: color-mix(in srgb, var(--ink-qr) 7%, white);
+  border: 1px solid color-mix(in srgb, var(--ink-qr) 20%, white);
+  border-top: 5px solid var(--ink-qr);
+  padding: 22px 12px;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 16px;
+  justify-content: space-between;
+}
+.pc-qr-face[data-kind="whatsapp"] {
+  --ink-qr: #08663c;
+  background: #effcf3;
+  border-color: #bdeaca;
+  border-top-color: #25d366;
+}
+.pc-qr-face strong {
+  font:
+    750 1.06rem/1.4 system-ui,
+    sans-serif;
+  text-align: center;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  justify-content: center;
+  text-wrap: balance;
+}
+.pc-qr-face strong svg {
+  flex: none;
+}
+.pc-qr-code {
+  background: white;
+  padding: 6px;
+  border-radius: 12px;
+  width: min(225px, 100%);
+  aspect-ratio: 1;
+}
+.pc-qr-code svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.pc-qr-destination {
+  justify-content: space-between;
+  min-width: 0;
+}
+.pc-qr-destination a {
+  color: #164964;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  min-height: 44px;
+  align-content: center;
+}
+.pc-qr-destination a svg {
+  vertical-align: middle;
+  margin-left: 5px;
+}
+.pc-qr-destination button {
+  flex: none;
+  min-width: 44px;
+}
+.pc-qr-empty {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  justify-content: center;
+  align-items: center;
+}
+.pc-qr-empty p {
+  max-width: 32ch;
+}
+.pc-qr-asset details {
+  border-top: 1px solid var(--line);
+}
+.pc-qr-confirm {
+  background: #eaf8f0;
+  border-radius: 9px;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.pc-qr-preview {
+  width: min(94vw, 520px);
+  padding: 14px;
+  border: 0;
+  border-radius: 16px;
+  max-height: 94dvh;
+}
+.pc-qr-preview::backdrop {
+  background: #09252499;
+}
+.pc-qr-preview img {
+  display: block;
+  max-width: 100%;
+  margin: auto;
+  max-height: 78dvh;
+  object-fit: contain;
+}
+.pc-qr-preview button {
+  display: flex;
+  margin-left: auto;
+}
+.pc-qr-print {
+  display: none;
+}
+@media (max-width: 790px) {
+  .pc-contact-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pc-qr-tools .btn {
+    flex: 1 1 auto;
+  }
+  .pc-qr-management .page-heading h1 {
+    font-size: 24px;
+  }
+  .pc-qr-asset {
+    gap: 10px;
+  }
+}
+@media print {
+  body:has(> .pc-qr-print) > :not(.pc-qr-print) {
+    display: none !important;
+  }
+  .pc-qr-print {
+    display: block !important;
+    break-inside: avoid;
+  }
+  .pc-qr-print img {
+    display: block;
+    width: min(165mm, 100%);
+    height: auto;
+    max-height: 90vh;
+    object-fit: contain;
+    margin: 0 auto;
+  }
+  .pc-qr-print[data-format="sticker"] img {
+    width: 72mm;
+  }
+}

@@ -35,6 +35,7 @@ import {
 } from "../lib/imports";
 import read from "read-excel-file/node";
 import write from "write-excel-file/node";
+import { whatsappDigits } from "../lib/whatsapp";
 import { qrPNG, qrSVG } from "../lib/qr";
 import jsqr from "jsqr";
 const { PNG } = createRequire(import.meta.url)("pngjs");
@@ -122,6 +123,131 @@ it("exposes only retail information and no batch or trade data", async () => {
   expect(JSON.stringify(p)).not.toMatch(
     /"(id|owner|ptr|ptc|mrp|expiry|quantity|batch|licenceExpiry|members|document)"/,
   );
+});
+it("publishes only an owner's chosen WhatsApp number for that pharmacy", async () => {
+  const publicNumber = async () =>
+    (await publicPage(db, s.slug))?.profile.whatsapp;
+  expect(await publicNumber()).toBeUndefined();
+  expect(whatsappDigits("09876543210")).toBe("919876543210");
+  expect(whatsappDigits("919876543210")).toBe("919876543210");
+  expect(whatsappDigits("+44 20 7946 0123")).toBe("442079460123");
+  expect(whatsappDigits("+999123456789")).toBe("");
+  for (const whatsapp of [
+    "1234",
+    "+1 1234567890",
+    "9876543210?text=other",
+    "0000000000",
+  ]) {
+    await expect(
+      action("profile", { ...s.profile, whatsapp }),
+    ).rejects.toThrow();
+  }
+  await action("profile", {
+    ...s.profile,
+    phone: "9876543211",
+    whatsapp: "+91 98765-43210",
+    whatsappEnabled: true,
+  });
+  await fresh();
+  await action("stock", true);
+  expect(await publicNumber()).toBeUndefined();
+  await fresh();
+  await action("publish", true);
+  expect(await publicNumber()).toBe("+919876543210");
+  await fresh();
+  const otherStore = (await workspace(db, u)).stores.find(
+    (shop) => shop.id !== s.id,
+  )!;
+  expect(otherStore.profile.whatsapp).toBeUndefined();
+  const getCodes = (user: Actor | null) =>
+    handle(new Request("https://example.test/api/qr?store=" + s.id), db, user);
+  expect((await getCodes(null)).status).toBe(401);
+  expect((await getCodes(other)).status).toBe(404);
+  const codes = await (await getCodes(u)).json();
+  expect(codes.whatsapp.url).toBe("https://wa.me/919876543210");
+  expect(codes.url).toBe("https://example.test/store/" + s.slug);
+  await action("profile", { ...s.profile, whatsappEnabled: false });
+  await fresh();
+  expect(await publicNumber()).toBe("+919876543210");
+  await action("publish", true);
+  expect(await publicNumber()).toBeUndefined();
+  expect((await publicPage(db, s.slug))?.profile.phone).toBe("9876543211");
+  await fresh();
+  expect(s.profile.whatsapp).toBe("+91 98765-43210");
+  expect(s.published!.profile.whatsapp).toBeUndefined();
+  expect((await (await getCodes(u)).json()).whatsapp).toBeUndefined();
+  await action("members", [{ email: other.email, role: "Staff" }]);
+  expect((await getCodes(other)).status).toBe(403);
+  expect(
+    (await workspace(db, other)).stores[0].profile.whatsapp,
+  ).toBeUndefined();
+  await fresh();
+  await expect(action("qr", true, other)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(
+    action("profile", { ...s.profile, whatsappEnabled: true }, other),
+  ).rejects.toMatchObject({ status: 403 });
+  await action("inventory", s.inventory, other);
+  expect((await fresh()).profile.whatsapp).toBe("+91 98765-43210");
+});
+it("keeps the retail and hospital WhatsApp destinations separate through edits", async () => {
+  const [retail, hospital] = (await workspace(db, u)).stores;
+  const loadStore = async (id: string) =>
+    (await workspace(db, u)).stores.find((x) => x.id === id)!;
+  const publishStore = async (shop: Store) =>
+    action("publish", true, u, await loadStore(shop.id));
+  await action(
+    "profile",
+    { ...retail.profile, whatsappEnabled: true, whatsapp: "+91 90000 00000" },
+    u,
+    retail,
+  );
+  await publishStore(retail);
+  await action(
+    "profile",
+    {
+      ...hospital.profile,
+      licenceExpiry: retail.profile.licenceExpiry,
+      pharmacist: "Test",
+      registration: "TEST",
+      whatsappEnabled: true,
+      whatsapp: "+91 80000 00000",
+    },
+    u,
+    hospital,
+  );
+  await action(
+    "inventory",
+    retail.inventory.slice(0, 2).map((m) => ({ ...m, brand: "Example" })),
+    u,
+    await loadStore(hospital.id),
+  );
+  await publishStore(hospital);
+  const view = async (shop: Store) =>
+    (await publicPage(db, shop.slug))!.profile.whatsapp;
+  expect(await view(retail)).toBe("+919000000000");
+  expect(await view(hospital)).toBe("+918000000000");
+  const saved = await loadStore(hospital.id);
+  await action(
+    "profile",
+    { ...saved.profile, whatsapp: "+91 70000 00000" },
+    u,
+    saved,
+  );
+  await action("stock", true, u, await loadStore(hospital.id));
+  expect(await view(hospital)).toBe("+918000000000");
+  await publishStore(hospital);
+  expect(await view(hospital)).toBe("+917000000000");
+  expect(await view(retail)).toBe("+919000000000");
+  for (const whatsapp of [undefined, "", "incorrect"]) {
+    const current = (await loadStore(hospital.id)).published!;
+    const snapshot = project({
+      ...current,
+      profile: { ...current.profile, whatsapp },
+    });
+    expect(snapshot.profile).not.toHaveProperty("whatsapp");
+  }
 });
 it("uses separate drafts, immutable history and human-reviewed publication", async () => {
   const prior = s.published!.id;
