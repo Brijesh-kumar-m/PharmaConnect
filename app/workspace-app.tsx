@@ -37,7 +37,6 @@ import {
   Building2,
   Copy,
   CalendarDays,
-  CircleHelp,
   Check,
   Pill,
   RefreshCw,
@@ -56,6 +55,7 @@ import {
   seed,
   newStore,
   emptyProfile,
+  publishableProfile,
   emptyMedicine,
   missingPriceFields,
   uid,
@@ -79,7 +79,8 @@ import {
   storeSchema,
 } from "../lib/pharma";
 import { privatePilot, signOut } from "../lib/config";
-import { qrPNG, qrSVG } from "../lib/qr";
+import { approvedWhatsApp, whatsappDigits } from "../lib/whatsapp";
+import ContactManager from "./contact-manager";
 import TestCheckout from "./test-checkout";
 import PlanComparison from "./plan-comparison";
 import { VisitorTools, ReviewReport, PriceReport } from "./pro-tools";
@@ -135,7 +136,7 @@ const nav = [
   ["licence", FileCheck, "Drug licence", "ड्रग लाइसेंस"],
   ["pharmacist", Users, "Pharmacist", "फार्मासिस्ट"],
   ["compliance", ShieldCheck, "Readiness checklist", "अनुपालन चेकलिस्ट"],
-  ["qr", QrCode, "QR & signage", "QR कोड"],
+  ["qr", QrCode, "WhatsApp & QR", "WhatsApp और QR"],
   ["billing", CreditCard, "Plans & billing", "प्लान और बिलिंग"],
   ["admin", Building2, "Stores & staff", "स्टोर और स्टाफ"],
   ["settings", Settings, "Settings", "सेटिंग्स"],
@@ -624,7 +625,8 @@ export default function WorkspaceApp({
     progress = Math.round((complete / requiredChecks.length) * 100);
   const profileChanged =
     !!s.published &&
-    JSON.stringify(s.profile) !== JSON.stringify(s.published.profile);
+    JSON.stringify(publishableProfile(s.profile)) !==
+      JSON.stringify(s.published.profile);
   const paused = s.status === "Paused";
   const platformPause = s.notes === "Platform suspension";
   const stock = s.inventory.filter((m) => inStock(m)).length,
@@ -643,11 +645,6 @@ export default function WorkspaceApp({
       : "/store/" + s.slug;
   const previewUrl =
     mode === "local" ? window.location.origin + "/demo/" + s.slug : pageUrl;
-  const qrUrl =
-    mode === "local"
-      ? window.location.origin + "/store/sample-pharmacy"
-      : pageUrl;
-  const qr = () => qrSVG(qrUrl);
   const copy = async (value: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -656,12 +653,22 @@ export default function WorkspaceApp({
       setNotice("Clipboard unavailable. Select and copy the link manually.");
     }
   };
+  const invalidWhatsApp =
+    !!(draft.whatsappEnabled || draft.whatsapp?.trim()) &&
+    !whatsappDigits(draft.whatsapp?.trim());
   const saveProfile = async (e: FormEvent) => {
     e.preventDefault();
+    if (invalidWhatsApp) {
+      document.getElementById("store-whatsapp")?.focus();
+      return;
+    }
     if (
       await update(
         { ...s, profile: draft },
-        "Profile saved. Publish to update your website.",
+        t(
+          "Profile saved. Publish to update your website.",
+          "जानकारी सेव हो गई। वेबसाइट पर बदलाव दिखाने के लिए इसे प्रकाशित करें।",
+        ),
       )
     )
       dirty(false);
@@ -847,7 +854,7 @@ export default function WorkspaceApp({
       go("profile");
     }
   };
-  const heading = nav.find((n) => n[0] === tab)?.[2] || "Overview";
+  const heading = nav.find((n) => n[0] === tab)?.[lang ? 3 : 2] || "Overview";
   const t = (a: string, b: string) => (lang ? b : a);
   const sectionName = (section: string) => {
     const entry = nav.find((item) => item[0] === section);
@@ -1141,7 +1148,7 @@ export default function WorkspaceApp({
           type="submit"
           disabled={busy || processingImage || !owner}
         >
-          <Check size={17} /> Save changes
+          <Check size={17} /> {t("Save changes", "बदलाव सेव करें")}
         </Button>
       </div>
     </form>
@@ -1182,17 +1189,20 @@ export default function WorkspaceApp({
         </div>
         <div className="nav-label">{t("WORKSPACE", "वर्कस्पेस")}</div>
         <nav>
-          {nav.slice(0, 9).map(([id, Icon, en, hi]) => (
-            <button
-              key={id}
-              className={tab === id ? "active" : ""}
-              onClick={() => go(id)}
-            >
-              <Icon size={19} />
-              <span>{t(en, hi)}</span>
-              {id === "compliance" && progress < 100 && <i />}
-            </button>
-          ))}
+          {nav
+            .slice(0, 9)
+            .filter(([key]) => owner || key !== "qr")
+            .map(([id, Icon, en, hi]) => (
+              <button
+                key={id}
+                className={tab === id ? "active" : ""}
+                onClick={() => go(id)}
+              >
+                <Icon size={19} />
+                <span>{t(en, hi)}</span>
+                {id === "compliance" && progress < 100 && <i />}
+              </button>
+            ))}
         </nav>
         <div className="nav-label">{t("PLATFORM", "प्लेटफॉर्म")}</div>
         <nav>
@@ -2037,6 +2047,12 @@ export default function WorkspaceApp({
                     )}
                   </p>
                 )}
+                {tab === "profile" && owner && (
+                  <Button onClick={() => go("qr")}>
+                    <QrCode size={18} />{" "}
+                    {t("Manage WhatsApp & QR", "WhatsApp और QR सेट करें")}
+                  </Button>
+                )}
                 {profileForm(tab)}
                 {owner && !pendingChanges && !processingImage && (
                   <div className="pc-publish-next">
@@ -2235,117 +2251,29 @@ export default function WorkspaceApp({
               </Section>
             </>
           )}
-          {tab === "qr" && (
-            <>
-              <div className="page-heading">
-                <div>
-                  <h1>QR & signage</h1>
-                  <p>
-                    Generate a scannable QR that links to the store’s unique
-                    page.
-                  </p>
-                </div>
-              </div>
-              <div className="dashboard-grid">
-                <Section
-                  title={
-                    mode === "local"
-                      ? "Sample counter poster"
-                      : "Printable counter poster"
-                  }
-                >
-                  <div className="qr-poster">
-                    <span className="brand-mark">
-                      <Cross />
-                    </span>
-                    <h2>
-                      {mode === "local"
-                        ? "Sharma Medical Store · Demo"
-                        : s.published?.profile.name || s.profile.name}
-                    </h2>
-                    <p>हमारी वेबसाइट देखें · Scan to view</p>
-                    {isLive ? (
-                      <div
-                        className="qr-image"
-                        dangerouslySetInnerHTML={{ __html: qr() }}
-                      />
-                    ) : (
-                      <p>Publish and activate the store first.</p>
-                    )}
-                    <strong>Medicine stock • Licence • Pharmacist</strong>
-                    <small>{qrUrl}</small>
-                    <span className="tiny">Powered by PharmaConnect</span>
-                  </div>
-                </Section>
-                <Section
-                  title="QR code assets"
-                  subtitle="Print or share after publication"
-                >
-                  <div className="url-field">
-                    <Globe size={18} />
-                    <input readOnly value={qrUrl} />
-                    <button
-                      className="icon-btn"
-                      title="Copy"
-                      disabled={!isLive || busy}
-                      onClick={() => copy(qrUrl)}
-                    >
-                      <Copy size={17} />
-                    </button>
-                  </div>
-                  <div className="stack-actions">
-                    <Button
-                      kind="primary"
-                      disabled={!isLive}
-                      onClick={async () => {
-                        fileLink(s.slug + "-qr.png", await qrPNG(qrUrl));
-                        if (owner) commit("qr", true, "QR generated");
-                      }}
-                    >
-                      Download QR PNG
-                    </Button>
-                    <Button
-                      disabled={!isLive}
-                      onClick={() => {
-                        download(s.slug + "-qr.svg", qr(), "image/svg+xml");
-                        if (owner) commit("qr", true, "QR generated");
-                      }}
-                    >
-                      Download QR SVG
-                    </Button>
-                    <Button
-                      disabled={!isLive}
-                      onClick={() => {
-                        document.body.classList.remove("sticker");
-                        window.print();
-                      }}
-                    >
-                      A4 poster / save PDF
-                    </Button>
-                    <Button
-                      disabled={!isLive}
-                      onClick={() => {
-                        document.body.classList.add("sticker");
-                        window.print();
-                      }}
-                    >
-                      Print counter sticker
-                    </Button>
-                  </div>
-                  <div className="info-banner">
-                    <CircleHelp size={20} />
-                    <p>
-                      {mode === "local"
-                        ? "Demo QR opens the public sample. Your edits stay in this browser."
-                        : privatePilot
-                          ? "Private site. Scanning this QR requires authorized access."
-                          : "Scan and check the published link on another device before printing."}{" "}
-                      {s.published ? "" : "Publish this store first."}
-                    </p>
-                  </div>
-                </Section>
-              </div>
-            </>
+          {tab === "qr" && owner && (
+            <ContactManager
+              key={s.id}
+              draft={draft}
+              live={isLive ? s.published!.profile : undefined}
+              local={mode === "local"}
+              dirty={unsaved}
+              slug={s.slug}
+              hi={lang}
+              busy={busy}
+              url={previewUrl}
+              change={(patch) => {
+                dirty(true);
+                setDraft((d) => ({ ...d, ...patch }));
+              }}
+              save={saveProfile}
+              review={() => go("website")}
+              downloaded={() => {
+                if (!s.qr && !busy)
+                  void commit("qr", true, t("QR downloaded", "QR डाउनलोड हुआ"));
+              }}
+              copy={copy}
+            />
           )}
           {tab === "admin" && (
             <>
@@ -3022,6 +2950,14 @@ export default function WorkspaceApp({
               {t("out of stock", "अनुपलब्ध")}
             </p>
             {!stockOnly && !blockers.length && (
+              <p className="pc-qr-confirm">
+                WhatsApp ·{" "}
+                {approvedWhatsApp(reviewed.profile)
+                  ? "+" + approvedWhatsApp(reviewed.profile)
+                  : t("Off", "बंद")}
+              </p>
+            )}
+            {!stockOnly && !blockers.length && (
               <details className="pc-final-profile">
                 <summary>
                   {t(
@@ -3035,6 +2971,7 @@ export default function WorkspaceApp({
                 <p>
                   {reviewed.profile.phone} · {reviewed.profile.hours}
                 </p>
+
                 <p>
                   {t("Drug licence", "ड्रग लाइसेंस")} · {reviewed.profile.licence}
                 </p>

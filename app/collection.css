@@ -840,3 +840,10 @@
 .pc-collection-hint {
   margin: 0 0 18px;
 }
+@container pharma (min-width:631px) {
+  /* Leave space for the angled edges on the two illustrated templates. */
+  .pc-az,
+  .pc-postcard {
+    margin-inline-end: 14px;
+  }
+}

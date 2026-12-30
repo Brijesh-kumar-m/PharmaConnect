@@ -86,6 +86,10 @@ Authenticated mutations require same-origin JSON. Supply `store` and the current
 | POST | `/api/payments/webhook` | Signed raw provider JSON for payment.captured or order.paid. No browser session required |
 | GET | `/api/cron/reminders` | Disabled by default. An enabled job requires the operator's bearer secret |
 
+## Pharmacy contact
+
+The optional `profile.whatsapp` with opt-in `profile.whatsappEnabled` belongs to an individual pharmacy. The existing profile and snapshot JSON support it without a migration. Only the owner can change or publish it. Public projection returns enabled, validated international numbers in E.164 format (+91 default) and omits missing, invalid and disabled contacts. Unpublished WhatsApp settings are withheld from other members and the QR management API checks ownership. Website and WhatsApp codes use the live snapshot. Printable PNG posters are drawn locally. Store pages use `wa.me` links with a localised availability question and, for an item, its public name, strength, form and brand. The chat is external. The voice phone number and platform sales contact are never used as fallbacks.
+
 ## Separate work
 
-Custom-domain activation, automatic subscriptions, live checkout, WhatsApp, barcode scanning, ERP, AI and native apps remain outside this pilot. Test receipts record simulations only. No tax invoices are issued. The personal workspace has no regulatory certification. Validate performance and privacy before processing real pharmacy records.
+Custom-domain activation, automatic subscriptions, live checkout, WhatsApp automation, barcode scanning, ERP, AI and native apps remain outside this pilot. Test receipts record simulations only. No tax invoices are issued. The personal workspace has no regulatory certification. Validate performance and privacy before processing real pharmacy records.

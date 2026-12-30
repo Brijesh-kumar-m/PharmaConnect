@@ -5,6 +5,7 @@ import {
   displayDesign,
   professional,
 } from "./designs.ts";
+import { approvedWhatsApp, whatsappDigits } from "./whatsapp.ts";
 import { z } from "zod";
 const short = z.string().trim().max(250);
 const money = z.number().finite().nonnegative().max(10000000);
@@ -52,6 +53,11 @@ export const profileSchema = z.object({
   address: z.string().trim().max(1000),
   city: short,
   phone: short,
+  whatsappEnabled: z.boolean().optional(),
+  whatsapp: short
+    .max(32)
+    .refine((v) => !v || !!whatsappDigits(v), "Invalid WhatsApp number")
+    .optional(),
   licence: short,
   licenceExpiry: short,
   pharmacist: short,
@@ -399,6 +405,12 @@ export const currency = (n: number) =>
     currency: "INR",
     maximumFractionDigits: 2,
   }).format(n);
+// A disabled contact remains in the owner's draft only.
+export function publishableProfile(profile: Profile): Profile {
+  if (approvedWhatsApp(profile)) return profile;
+  const { whatsapp, whatsappEnabled, ...rest } = profile;
+  return rest;
+}
 export function publish(s: Store): Store {
   const date = new Date().toISOString();
   return {
@@ -408,7 +420,7 @@ export function publish(s: Store): Store {
       date,
       items: s.inventory.map((m) => ({ ...m })),
       profile: {
-        ...s.profile,
+        ...publishableProfile(s.profile),
         design: displayDesign(
           s.profile.type,
           s.profile.design,
@@ -590,6 +602,7 @@ export function project(
   hospitalTools = false,
 ) {
   const { date, profile: p, items } = snapshot;
+  const whatsapp = approvedWhatsApp(p);
   const directory = pro && hospitalTools && p.type === "Hospital";
   const limit = directory ? counterLimits.Hospital : counterLimits.Professional;
   const {
@@ -631,6 +644,7 @@ export function project(
       type,
       city,
       phone: validPhone(phone) ? phone : "",
+      ...(whatsapp ? { whatsapp: "+" + whatsapp } : {}),
       address,
       licence,
       pharmacist,

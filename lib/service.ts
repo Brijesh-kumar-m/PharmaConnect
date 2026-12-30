@@ -264,6 +264,8 @@ async function hydrate(db: Db, row: RecordRow, u: Actor, privileged = false) {
       ])
     ).map((r) => JSON.parse(r.data));
   if (!privileged && role !== "Owner") {
+    delete s.profile.whatsapp;
+    delete s.profile.whatsappEnabled;
     s.document = "";
     s.members = [];
     s.notes = "";

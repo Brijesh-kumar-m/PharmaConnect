@@ -78,12 +78,13 @@ test("draft edits and reviewed stock stay local, demo QR downloads", async ({
   for (const item of ["Demo kit", "Demo dressing"])
     await expect(preview.getByText(item).first()).toBeVisible();
   await preview.close();
-  await section(p, "QR & signage");
-  await expect(p.locator(".url-field input")).toHaveValue(
-    /\/store\/sample-pharmacy$/,
+  await section(p, "WhatsApp & QR");
+  await expect(p.locator(".pc-qr-destination a")).toHaveAttribute(
+    "href",
+    /\/demo\/sharma-medical-demo$/,
   );
   const download = p.waitForEvent("download");
-  await btn(p, "Download QR PNG").click();
+  await btn(p, "Download PNG").click();
   expect((await download).suggestedFilename()).toMatch(/-qr.png$/);
   expect(
     (await (await p.request.get("/api/public/sample-pharmacy/stock")).json())
@@ -462,4 +463,196 @@ test("medicine expiry errors stay beside the field, corrections and edits persis
   await dialog.getByLabel(/एक्सपायरी/).fill("2031-1");
   await btn(p, "दवा सेव करें").click();
   await expect(p.getByText("दवा ड्राफ़्ट स्टॉक में सेव हो गई।")).toBeVisible();
+});
+
+test("pharmacy WhatsApp is opt-in, published separately and localised for each medicine", async ({
+  page: p,
+}) => {
+  await start(p);
+  const preview = await p.context().newPage();
+  const open = async () => {
+    await preview.goto("/demo/sharma-medical-demo");
+    await expect(preview.locator(".shop")).toBeVisible();
+    await fits(preview);
+  };
+  const save = async (phone: string) => {
+    await section(p, "WhatsApp & QR");
+    const field = p.getByLabel("WhatsApp number with country code");
+    await field.fill("123");
+    await btn(p, "Save draft").click();
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await field.fill(phone);
+    await p.getByLabel("Enable WhatsApp enquiries").setChecked(!!phone);
+    if (phone)
+      await expect(
+        p.getByRole("link", { name: "Test WhatsApp link" }),
+      ).toHaveAttribute("href", "https://wa.me/919876543210");
+    await btn(p, "Save draft").click();
+    await expect(btn(p, "Review website")).toBeEnabled();
+    await btn(p, "Review website").click();
+  };
+  const publish = async () => {
+    await btn(p, "Publish website").click();
+    await p.locator(".confirm input").check();
+    await btn(p, "Publish snapshot").click();
+    await expect(
+      p.getByText("Website and stock published", { exact: true }),
+    ).toBeVisible();
+  };
+  await open();
+  await expect(preview.locator(".wa-contact")).toHaveCount(0);
+  await save("+91 98765 43210");
+  await open();
+  await expect(preview.locator(".wa-contact")).toHaveCount(0);
+  await publish();
+  await open();
+  const main = preview.locator(".wa-main");
+  await expect(main).toHaveText("Ask About Medicine on WhatsApp");
+  await expect(main).toHaveAttribute(
+    "href",
+    /^https:\/\/wa\.me\/919876543210\?text=/,
+  );
+  const items = preview.locator(".catalogue li");
+  await expect(items.locator(".wa-item")).toHaveCount(12);
+  for (const row of await items.all()) {
+    const link = row.locator(".wa-item");
+    const url = new URL((await link.getAttribute("href"))!);
+    expect(url.origin + url.pathname).toBe("https://wa.me/919876543210");
+    expect(url.searchParams.get("text")).toContain(
+      (await row.locator("b").innerText()).trim(),
+    );
+    await expect(link).toHaveAttribute("target", "_blank");
+  }
+  await btn(preview, "हिंदी").click();
+  await expect(main).toHaveText("WhatsApp पर दवा की उपलब्धता पूछें");
+  await preview.getByLabel("दवा खोजें").fill("glucose");
+  await expect(items).toHaveCount(1);
+  const link = new URL((await items.locator(".wa-item").getAttribute("href"))!);
+  expect(link.searchParams.get("text")).toContain(
+    "Glucose powder 100 g Powder उपलब्ध है?",
+  );
+  await fits(preview);
+  await save("");
+  await publish();
+  await open();
+  await expect(preview.locator(".wa-contact")).toHaveCount(0);
+});
+
+test("owners can scan, preview, print and download both QR posters. Visitors can only scan", async ({
+  page: p,
+}) => {
+  test.setTimeout(85000);
+  const { createRequire } = await import("node:module");
+  const { readFileSync } = await import("node:fs");
+  const { PNG } = createRequire(import.meta.url)("pngjs");
+  const jsQR = (await import("jsqr")).default;
+  function decode(bytes: Buffer) {
+    const { data, width, height } = PNG.sync.read(bytes);
+    return jsQR(new Uint8ClampedArray(data), width, height)?.data;
+  }
+  await start(p);
+  await p.evaluate(() => {
+    const w = JSON.parse(localStorage.getItem("pc-demo-v2")!);
+    const [retail, hospital] = w.stores;
+    for (const s of [retail, hospital]) {
+      s.profile.whatsappEnabled = true;
+      s.profile.whatsapp = s === retail ? "+91 90000 00000" : "+91 80000 00000";
+      s.profile.pharmacist = "Test";
+      s.profile.registration = "DEMO";
+      s.inventory = retail.inventory;
+      s.published = {
+        ...retail.published,
+        profile: s.profile,
+        items: s.inventory,
+      };
+    }
+    localStorage.setItem("pc-demo-v2", JSON.stringify(w));
+  });
+  await p.goto("/demo");
+  await p.evaluate(() => {
+    window.print = () => (document.body.dataset.printed = "yes");
+  });
+  const origin = new URL(p.url()).origin;
+  for (const hospital of [false, true]) {
+    const slug = hospital ? "o2-hospital-demo" : "sharma-medical-demo";
+    const destinations = [
+      origin + "/demo/" + slug,
+      "https://wa.me/" + (hospital ? "918000000000" : "919000000000"),
+    ];
+    if (hospital) {
+      if (await btn(p, "Open menu").isVisible())
+        await btn(p, "Open menu").click();
+      await p.getByLabel("Switch pharmacy").selectOption("demo-o2");
+      await expect(p.getByText("Store switched")).toBeVisible();
+      await btn(p, "हिंदी").click();
+      await expect(btn(p, "EN")).toBeVisible();
+    }
+    await section(p, hospital ? "WhatsApp और QR" : "WhatsApp & QR");
+    const cards = p.locator(".pc-qr-asset");
+    await expect(cards).toHaveCount(2);
+    const pub = await p.context().newPage();
+    await pub.goto(destinations[0]);
+    await expect(pub.locator(".pc-qr-code")).toHaveCount(2);
+    if (hospital) await btn(pub, "हिंदी").click();
+    await expect(pub.locator(".wa-connect")).toHaveAttribute(
+      "href",
+      destinations[1],
+    );
+    await expect(
+      pub.locator(".pc-scan button, .pc-scan a, .pc-qr-tools, [download]"),
+    ).toHaveCount(0);
+    await fits(pub);
+    for (const [i, dest] of destinations.entries()) {
+      const card = cards.nth(i);
+      await expect(card.locator(".pc-qr-destination a")).toHaveAttribute(
+        "href",
+        dest,
+      );
+      expect(decode(await card.locator(".pc-qr-code").screenshot())).toBe(dest);
+      expect(decode(await pub.locator(".pc-qr-code").nth(i).screenshot())).toBe(
+        dest,
+      );
+      await card
+        .getByRole("button", {
+          name: hospital ? "पहले देखें" : "Preview",
+          exact: true,
+        })
+        .click();
+      const dialog = p.getByRole("dialog");
+      await expect(dialog.locator("img")).toBeVisible();
+      await dialog.getByRole("button").click();
+      const dl = p.waitForEvent("download");
+      await card
+        .getByRole("button", {
+          name: hospital ? "PNG डाउनलोड करें" : "Download PNG",
+          exact: true,
+        })
+        .click();
+      const file = await dl;
+      expect(file.suggestedFilename()).toBe(
+        slug + (i ? "-whatsapp" : "-website") + "-qr.png",
+      );
+      const bytes = readFileSync(await file.path());
+      expect(PNG.sync.read(bytes).width).toBeGreaterThanOrEqual(1500);
+      expect(decode(bytes)).toBe(dest);
+      await card
+        .getByRole("button", {
+          name: hospital ? "QR प्रिंट करें" : "Print QR",
+          exact: true,
+        })
+        .click();
+      await expect(p.locator("body")).toHaveAttribute("data-printed", "yes");
+      await p.emulateMedia({ media: "print" });
+      await expect(p.locator(".pc-qr-management")).not.toBeVisible();
+      await expect(p.locator(".pc-qr-print img")).toHaveCount(1);
+      const src = await p.locator(".pc-qr-print img").getAttribute("src");
+      expect(decode(Buffer.from(src!.split(",")[1], "base64"))).toBe(dest);
+      await p.emulateMedia({ media: "screen" });
+      await p.evaluate(() => {
+        delete document.body.dataset.printed;
+        window.dispatchEvent(new Event("afterprint"));
+      });
+    }
+    await pub.close();
+  }
 });

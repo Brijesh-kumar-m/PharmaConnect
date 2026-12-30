@@ -4,6 +4,14 @@
 
 PharmaConnect publishes reviewed retail and hospital pharmacy information. Customer pages support Hindi and English, search, filters, phone contact, directions and QR signage. The personal deployment uses Supabase authentication and PostgreSQL. There are no online orders, patient records, prescription processing or live charges.
 
+## Pharmacy WhatsApp enquiries
+
+On every plan, open **WhatsApp & QR** as the pharmacy owner. Enter a business number including the country code (India +91), enable enquiries, and check **Test WhatsApp link**. **Save draft → Review website → Publish website** makes the chosen contact public. The phone for calls is independent. To stop new enquiries from the site, disable WhatsApp and publish the website again. Stock-only publication preserves the last approved contact.
+
+Each active website has a website QR. Its WhatsApp QR appears only when the published contact is enabled and valid. Owners can preview, download a high-resolution PNG poster or raw SVG, and print a full-size sign or sticker. Check scans before printing and replace old WhatsApp signage after any contact change. A direct WhatsApp QR already in circulation cannot be revoked by this site. Local browser previews cannot be shared as live websites.
+
+Customers review a Hindi or English availability enquiry and send it in WhatsApp themselves. The site does not read messages, verify WhatsApp registration or send messages automatically.
+
 ## Personal testing
 
 1. Create a username and a password of at least 12 characters. Save the one-time recovery code privately. You need it and your username to reset your password. Each reset issues a fresh code and revokes earlier sessions. If both the password and code are lost, there is no email fallback. For a previous email-based workspace, choose **Sign in with an existing email account** and open the newest link in the same browser.

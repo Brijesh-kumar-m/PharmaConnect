@@ -1,9 +1,10 @@
 "use client";
-import { useId, useState } from "react";
+import { useId, useState, useEffect } from "react";
 import {
   MapPin,
   Clock3,
   Phone,
+  MessageCircle,
   Languages,
   Search,
   Pill,
@@ -37,17 +38,21 @@ import {
 } from "../lib/pharma";
 import { GardenArt, HospitalArt } from "./design-art";
 import { Hospital, ArrowUpRight, ArrowDown, Activity } from "lucide-react";
+import { chatUrl, whatsappDigits } from "../lib/whatsapp";
+import { ContactQR } from "./contact-qr";
 import Shopfront from "./shopfront";
 export default function StoreView({
   snapshot,
   slug,
   embedded = false,
   hindi = false,
+  websiteUrl,
 }: {
   snapshot: PublicPage;
   slug: string;
   embedded?: boolean;
   hindi?: boolean;
+  websiteUrl?: string;
 }) {
   const [hi, lang] = useState(hindi),
     [desk, findDesk] = useState(""),
@@ -121,6 +126,56 @@ export default function StoreView({
     "https://www.google.com/maps/search/?api=1&query=" +
     encodeURIComponent(address);
   const phone = "tel:" + p.phone.replace(/[^+0-9]/g, "");
+  const whatsapp = whatsappDigits(p.whatsapp);
+  const [localUrl, setLocalUrl] = useState("");
+  useEffect(() => {
+    if (!embedded && !websiteUrl)
+      setLocalUrl(location.origin + location.pathname);
+  }, [embedded, websiteUrl, slug]);
+  const publicUrl = websiteUrl || localUrl;
+  function enquiry(item?: PublicPage["items"][number]) {
+    if (!whatsapp) return null;
+    const match =
+      item ?? (term.trim() && list.length === 1 ? list[0] : undefined);
+    const product = match
+      ? [match.name, match.strength, match.form, match.brand]
+          .filter(Boolean)
+          .join(" ")
+      : "";
+    const message = match
+      ? t(
+          `Hello, is ${product} available at your pharmacy today?`,
+          `नमस्ते, क्या आज आपकी दुकान पर ${product} उपलब्ध है?`,
+        )
+      : t(
+          "Hello, could you check availability at your pharmacy today? Medicine name: ",
+          "नमस्ते, क्या आज आपकी दुकान पर यह दवा मिलेगी? दवा का नाम: ",
+        );
+    return (
+      <a
+        className={item ? "wa-contact wa-item" : "wa-contact wa-main"}
+        href={chatUrl(whatsapp, message)}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={
+          item
+            ? t(
+                `Ask about ${product} on WhatsApp`,
+                `WhatsApp पर ${product} की उपलब्धता पूछें`,
+              )
+            : undefined
+        }
+      >
+        <MessageCircle aria-hidden="true" size={item ? 17 : 21} />
+        {item
+          ? t("Ask on WhatsApp", "WhatsApp पर पूछें")
+          : t(
+              "Ask About Medicine on WhatsApp",
+              "WhatsApp पर दवा की उपलब्धता पूछें",
+            )}
+      </a>
+    );
+  }
   const reset = () => {
     search("");
     select("");
@@ -132,10 +187,7 @@ export default function StoreView({
       <Search size={22} />
       <input
         aria-label={t("Search medicines", "दवा खोजें")}
-        placeholder={t(
-          "Medicine, brand or strength",
-          "दवा, ब्रांड या मात्रा खोजें",
-        )}
+        placeholder={t("Medicine, brand or strength", "दवा, ब्रांड या मात्रा खोजें")}
         value={term}
         onChange={(e) => {
           search(e.target.value);
@@ -260,6 +312,17 @@ export default function StoreView({
                   </a>
                 )}
               </div>
+            )}
+            {whatsapp && (
+              <a
+                className="wa-contact wa-connect"
+                href={chatUrl(whatsapp)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <MessageCircle size={22} aria-hidden="true" />
+                {t("Connect on WhatsApp", "WhatsApp पर संपर्क करें")}
+              </a>
             )}
             {design === "pulse" && forms.length > 0 && (
               <div className="pc-categories">
@@ -571,6 +634,7 @@ export default function StoreView({
             </p>
           )}
           {!inlineSearch && searchBox}
+          {enquiry()}
           <div className="shop-tools">
             <label>
               <ListFilter size={16} />
@@ -649,6 +713,7 @@ export default function StoreView({
                         {currency(m.ptc)}
                       </small>
                     )}
+                    {enquiry(m)}
                   </div>
                   <strong className={m.available ? "yes" : "no"}>
                     {m.available ? (
@@ -737,9 +802,7 @@ export default function StoreView({
                 <UserRound />
               )}
               <div>
-                <small>
-                  {t("Registered pharmacist", "पंजीकृत फ़ार्मासिस्ट")}
-                </small>
+                <small>{t("Registered pharmacist", "पंजीकृत फ़ार्मासिस्ट")}</small>
                 {p.pharmacist || "—"}
                 <small>{p.registration}</small>
               </div>
@@ -754,6 +817,15 @@ export default function StoreView({
           </section>
         </aside>
       </div>
+      {!embedded && publicUrl && (
+        <section
+          className="wrap pc-scan"
+          aria-label={t("Contact QR codes", "संपर्क के QR कोड")}
+        >
+          <ContactQR url={publicUrl} chat={false} hi={hi} />
+          {whatsapp && <ContactQR url={chatUrl(whatsapp)} chat hi={hi} />}
+        </section>
+      )}
       <footer className="wrap">
         <span>
           <HeartPulse size={19} />{" "}

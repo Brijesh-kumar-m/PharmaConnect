@@ -199,7 +199,7 @@
 }
 .shop .shop-art {
   width: 49%;
-  margin-right: -2%;
+  margin-right: 0;
   align-self: flex-end;
   margin-bottom: 15px;
 }
@@ -784,4 +784,65 @@
   .landing .shop-actions {
     gap: 6px;
   }
+}
+
+/* Enquiries always belong to this shop's published profile. */
+.shop .wa-contact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  text-align: center;
+  text-wrap: balance;
+  line-height: 1.4;
+  font-weight: 750;
+  border-radius: 14px;
+}
+.shop :is(.wa-main, .wa-connect) {
+  margin-top: 16px;
+  padding: 13px 20px;
+  min-height: 50px;
+  font-size: 1rem;
+  color: #07331c;
+  background: #25d366;
+  box-shadow: 0 3px 10px #005e3121;
+}
+.shop :is(.wa-main, .wa-connect):hover {
+  background: #38e67b;
+}
+.shop .wa-item {
+  font-size: .87rem;
+  background: #eaf8f0;
+  color: #046437;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 7px 12px;
+  border: 1px solid #b9e6ce;
+}
+.shop .wa-item:hover {
+  background: #cfefdf;
+}
+.shop[data-design="grove"] :is(.wa-main, .wa-connect) {
+  border-radius: 32px;
+}
+.shop[data-design]:lang(hi) :is(h1, h2) {
+  letter-spacing: normal;
+  line-height: 1.35;
+}
+@container pharma (max-width:630px) {
+  .shop :is(.wa-main, .wa-connect) {
+    width: 100%;
+    margin-top: 13px;
+    font-size: .95rem;
+    padding-inline: 10px;
+  }
+  .shop .wa-item {
+    font-size: .8rem;
+    padding-inline: 7px;
+    gap: 5px;
+  }
+}
+.shop .wa-main {
+  width: 100%;
 }

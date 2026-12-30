@@ -50,6 +50,11 @@ export default async function StorePage({
   return (
     <StoreView
       snapshot={page}
+      websiteUrl={
+        !demoEnabled && process.env.APP_ORIGIN
+          ? new URL("/store/" + slug, process.env.APP_ORIGIN).href
+          : undefined
+      }
       slug={slug === "sample-pharmacy" ? "sharma-medical-demo" : slug}
     />
   );
